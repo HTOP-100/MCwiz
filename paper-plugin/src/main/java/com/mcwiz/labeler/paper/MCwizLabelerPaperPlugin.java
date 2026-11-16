@@ -55,6 +55,9 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
     private final Map<String, LabelSession> sessions = new HashMap<>();
     private final Map<UUID, String> playerSessions = new HashMap<>();
     private final Map<UUID, RegionKey> playerRegions = new HashMap<>();
+    /** Block X/Z each player's label index was last built for. */
+    private final Map<UUID, int[]> labelIndexPositions = new HashMap<>();
+    private static final int LABEL_INDEX_REFRESH_BLOCKS = 128;
     private final Map<UUID, Deque<RawMaskTile>> rawMaskTileQueues = new HashMap<>();
     private final Map<UUID, Deque<ProposalMaskResponse>> proposalMaskQueues = new HashMap<>();
     private ProposalRegionCache regionCache;
@@ -101,7 +104,7 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
         long sweepInterval = 6000L;
         getServer().getScheduler().runTaskTimer(this, () -> {
             for (RegionKey key : regionCache.getLoadedRegions()) {
-                regionCache.evictIfUnoccupied(key);
+                regionCache.evictIfUnoccupied(key, proposalRegionLoadRadius);
             }
         }, sweepInterval, sweepInterval);
         getServer().getScheduler().runTaskTimer(this, this::sendQueuedRawMaskTiles, 1L, 1L);
@@ -685,6 +688,7 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
         Set<String> ids = new HashSet<>();
         int px = player.getLocation().getBlockX();
         int pz = player.getLocation().getBlockZ();
+        labelIndexPositions.put(player.getUniqueId(), new int[]{px, pz});
         for (LabelSession session : sessions.values()) {
             if (!session.hasWorld(player.getWorld()) || !session.hasMask()) continue;
             MaskState mask = session.mask();
@@ -698,6 +702,20 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
         }
         regionCache.addNearbySummaries(player, summaries, ids, 512L * 512L);
         return summaries;
+    }
+
+    /**
+     * The label index only lists labels near the position it was built for, so a player who flies on inside
+     * the same region needs a fresh one before the labels ahead show up.
+     */
+    private void refreshLabelIndexIfMoved(Player player, Location to) {
+        int[] last = labelIndexPositions.get(player.getUniqueId());
+        if (last == null) return;
+        long dx = to.getBlockX() - last[0];
+        long dz = to.getBlockZ() - last[1];
+        if (dx * dx + dz * dz < (long) LABEL_INDEX_REFRESH_BLOCKS * LABEL_INDEX_REFRESH_BLOCKS) return;
+        if (!player.getListeningPluginChannels().contains(CollaborationProtocol.CHANNEL)) return;
+        sendLabelIndex(player);
     }
 
     private List<CollaborationProtocol.LabelSummary> collectLabelSummaries(World world) {
@@ -1732,14 +1750,18 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
             RegionKey toRegion = RegionKey.fromBlock(to.getBlockX(), to.getBlockZ());
             UUID playerId = event.getPlayer().getUniqueId();
             RegionKey prev = playerRegions.put(playerId, toRegion);
-            if (toRegion.equals(prev)) return;
+            if (toRegion.equals(prev)) {
+                refreshLabelIndexIfMoved(event.getPlayer(), to);
+                return;
+            }
 
             loadProposalRegionsAroundAsync(event.getPlayer(), toRegion);
 
             if (prev != null) {
                 long delay = getConfig().getInt("eviction-delay-seconds", 60) * 20L;
                 RegionKey evictKey = prev;
-                getServer().getScheduler().runTaskLater(MCwizLabelerPaperPlugin.this, () -> regionCache.evictIfUnoccupied(evictKey), delay);
+                getServer().getScheduler().runTaskLater(MCwizLabelerPaperPlugin.this,
+                        () -> regionCache.evictIfUnoccupied(evictKey, proposalRegionLoadRadius), delay);
             }
         }
 
@@ -1759,10 +1781,12 @@ public final class MCwizLabelerPaperPlugin extends JavaPlugin implements PluginM
         @EventHandler
         public void onPlayerQuit(PlayerQuitEvent event) {
             UUID playerId = event.getPlayer().getUniqueId();
+            labelIndexPositions.remove(playerId);
             RegionKey region = playerRegions.remove(playerId);
             if (region != null) {
                 long delay = getConfig().getInt("eviction-delay-seconds", 60) * 20L;
-                getServer().getScheduler().runTaskLater(MCwizLabelerPaperPlugin.this, () -> regionCache.evictIfUnoccupied(region), delay);
+                getServer().getScheduler().runTaskLater(MCwizLabelerPaperPlugin.this,
+                        () -> regionCache.evictIfUnoccupied(region, proposalRegionLoadRadius), delay);
             }
         }
     }

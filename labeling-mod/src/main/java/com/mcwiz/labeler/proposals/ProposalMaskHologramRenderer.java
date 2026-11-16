@@ -7,22 +7,33 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * Draws proposal masks as translucent shells.
+ *
+ * <p>Dense regions need far more faces than can be submitted every frame, so the renderer spends its budget only
+ * on what can be seen: faces are merged into rectangles once per mask ({@link MaskMesher}), faces pointing away
+ * from the camera are skipped, and masks entirely behind the camera are skipped. Nearer masks are drawn first.
+ */
 public final class ProposalMaskHologramRenderer {
-    private static final int MAX_FACES_PER_FRAME = 100_000;
-    private static final int MAX_FACES_PER_MASK = 35_000;
+    /** Quads submitted per frame after culling. Farther masks are dropped first when this runs out. */
+    private static final int MAX_QUADS_PER_FRAME = 200_000;
+    /** Safety cap for a single mask; the largest PepeLand 9 proposal needs about 60,000 merged quads. */
+    private static final int MAX_QUADS_PER_MASK = 200_000;
+    /** Meshes are built on the render thread; anything beyond this per frame waits for the next frame. */
+    private static final long MESH_BUILD_BUDGET_NANOS = 8_000_000L;
     private static final float FACE_OFFSET = 0.022f;
 
-    private static final Map<ProposalMaskClient.MaskKey, MaskMesh> meshCache = new LinkedHashMap<>(256, 0.75f, true);
+    private static final Map<ProposalMaskClient.MaskKey, MaskMesher.Mesh> meshCache = new LinkedHashMap<>(256, 0.75f, true);
+    private static final float[] CORNERS = new float[12];
     private static int lastClientRevision = Integer.MIN_VALUE;
 
     public static void render(WorldRenderContext context) {
@@ -45,6 +56,7 @@ public final class ProposalMaskHologramRenderer {
 
         Camera camera = client.gameRenderer.getMainCamera();
         Vec3 cam = camera.getPosition();
+        Vector3f look = camera.getLookVector();
         int renderDistanceBlocks = Math.min(
                 ProposalMaskClient.radiusBlocks() + 64,
                 client.options.renderDistance().get() * 16 + 64);
@@ -57,25 +69,33 @@ public final class ProposalMaskHologramRenderer {
         PoseStack.Pose pose = poseStack.last();
         VertexConsumer buffer = context.consumers().getBuffer(RenderType.debugQuads());
 
-        int renderedFaces = 0;
+        int budget = MAX_QUADS_PER_FRAME;
         boolean truncated = false;
+        boolean builtMesh = false;
+        long buildDeadline = System.nanoTime() + MESH_BUILD_BUDGET_NANOS;
 
         for (ProposalMaskClient.ProposalMask mask : masks) {
             if (maskDistanceSq(mask, cam) > renderDistanceSq) continue;
-            MaskMesh mesh = meshFor(mask);
-            ProposalColorAllocator.Color color = ProposalColorAllocator.colorFor(mask, masks);
+            if (isBehindCamera(mask, cam, look)) continue;
+
+            ProposalMaskClient.MaskKey key = new ProposalMaskClient.MaskKey(mask.id(), mask.revision());
+            MaskMesher.Mesh mesh = meshCache.get(key);
+            if (mesh == null) {
+                // Always build at least one mesh per frame so loading cannot stall.
+                if (builtMesh && System.nanoTime() > buildDeadline) continue;
+                mesh = MaskMesher.build(mask.width(), mask.height(), mask.length(), mask::hasLocal, MAX_QUADS_PER_MASK);
+                meshCache.put(key, mesh);
+                builtMesh = true;
+            }
             if (mesh.truncated()) {
                 truncated = true;
             }
-            for (FaceQuad face : mesh.faces()) {
-                if (renderedFaces >= MAX_FACES_PER_FRAME) {
-                    truncated = true;
-                    break;
-                }
-                face.render(pose, buffer, color);
-                renderedFaces++;
-            }
-            if (renderedFaces >= MAX_FACES_PER_FRAME) {
+
+            ProposalColorAllocator.Color color = ProposalColorAllocator.colorFor(mask, masks);
+            int emitted = emit(pose, buffer, mask, mesh, cam, color, budget);
+            budget -= emitted;
+            if (budget <= 0) {
+                truncated = true;
                 break;
             }
         }
@@ -97,46 +117,84 @@ public final class ProposalMaskHologramRenderer {
         meshCache.keySet().removeIf(key -> !keys.contains(key));
     }
 
-    private static MaskMesh meshFor(ProposalMaskClient.ProposalMask mask) {
-        ProposalMaskClient.MaskKey key = new ProposalMaskClient.MaskKey(mask.id(), mask.revision());
-        MaskMesh cached = meshCache.get(key);
-        if (cached != null) {
-            return cached;
-        }
-        MaskMesh mesh = buildMesh(mask);
-        meshCache.put(key, mesh);
-        return mesh;
-    }
+    /** Submits the quads of one mask that face the camera. Returns how many were submitted, at most {@code budget}. */
+    private static int emit(
+            PoseStack.Pose pose,
+            VertexConsumer buffer,
+            ProposalMaskClient.ProposalMask mask,
+            MaskMesher.Mesh mesh,
+            Vec3 cam,
+            ProposalColorAllocator.Color color,
+            int budget) {
+        int red = toByte(color.r());
+        int green = toByte(color.g());
+        int blue = toByte(color.b());
+        int alpha = toByte(color.a());
+        int originX = mask.originX();
+        int originY = mask.originY();
+        int originZ = mask.originZ();
+        int emitted = 0;
 
-    private static MaskMesh buildMesh(ProposalMaskClient.ProposalMask mask) {
-        List<FaceQuad> faces = new ArrayList<>();
-        boolean truncated = false;
+        for (int direction = 0; direction < MaskMesher.DIRECTIONS; direction++) {
+            int[] quads = mesh.quads()[direction];
+            if (quads.length == 0) continue;
 
-        for (int bit = mask.nextSetBit(0); bit >= 0 && bit < mask.maxBitIndex(); bit = mask.nextSetBit(bit + 1)) {
-            int localX = bit % mask.width();
-            int yz = bit / mask.width();
-            int localZ = yz % mask.length();
-            int localY = yz / mask.length();
-            int worldX = mask.originX() + localX;
-            int worldY = mask.originY() + localY;
-            int worldZ = mask.originZ() + localZ;
-
-            for (Direction direction : Direction.values()) {
-                int nx = localX + direction.getStepX();
-                int ny = localY + direction.getStepY();
-                int nz = localZ + direction.getStepZ();
-                if (mask.hasLocal(nx, ny, nz)) {
-                    continue;
+            boolean positive = (direction & 1) == 1;
+            float nx = 0.0f;
+            float ny = 0.0f;
+            float nz = 0.0f;
+            double camAlongNormal;
+            switch (direction) {
+                case MaskMesher.DOWN, MaskMesher.UP -> {
+                    ny = positive ? 1.0f : -1.0f;
+                    camAlongNormal = cam.y - originY;
                 }
-                faces.add(FaceQuad.of(worldX, worldY, worldZ, direction));
-                if (faces.size() >= MAX_FACES_PER_MASK) {
-                    truncated = true;
-                    return new MaskMesh(faces, truncated);
+                case MaskMesher.NORTH, MaskMesher.SOUTH -> {
+                    nz = positive ? 1.0f : -1.0f;
+                    camAlongNormal = cam.z - originZ;
+                }
+                default -> {
+                    nx = positive ? 1.0f : -1.0f;
+                    camAlongNormal = cam.x - originX;
                 }
             }
-        }
 
-        return new MaskMesh(faces, truncated);
+            for (int i = 0; i < quads.length; i += MaskMesher.STRIDE) {
+                int layer = quads[i];
+                // A face can only be seen from the side its normal points to.
+                if (positive ? camAlongNormal <= layer + 1 : camAlongNormal >= layer) continue;
+                if (emitted >= budget) return emitted;
+
+                MaskMesher.corners(direction, layer, quads[i + 1], quads[i + 2], quads[i + 3], quads[i + 4],
+                        FACE_OFFSET, CORNERS);
+                for (int corner = 0; corner < 12; corner += 3) {
+                    buffer.addVertex(pose,
+                                    originX + CORNERS[corner],
+                                    originY + CORNERS[corner + 1],
+                                    originZ + CORNERS[corner + 2])
+                            .setColor(red, green, blue, alpha)
+                            .setLight(LightTexture.FULL_BRIGHT)
+                            .setNormal(pose, nx, ny, nz);
+                }
+                emitted++;
+            }
+        }
+        return emitted;
+    }
+
+    /** True when all eight corners of the mask's box lie behind the camera plane. */
+    private static boolean isBehindCamera(ProposalMaskClient.ProposalMask mask, Vec3 cam, Vector3f look) {
+        double x0 = mask.originX() - cam.x;
+        double y0 = mask.originY() - cam.y;
+        double z0 = mask.originZ() - cam.z;
+        double x1 = x0 + mask.width();
+        double y1 = y0 + mask.height();
+        double z1 = z0 + mask.length();
+        // The corner farthest along the look direction decides.
+        double farthest = look.x() * (look.x() >= 0 ? x1 : x0)
+                + look.y() * (look.y() >= 0 ? y1 : y0)
+                + look.z() * (look.z() >= 0 ? z1 : z0);
+        return farthest < 0.0;
     }
 
     private static double maskDistanceSq(ProposalMaskClient.ProposalMask mask, Vec3 camera) {
@@ -159,82 +217,8 @@ public final class ProposalMaskHologramRenderer {
         return Math.max(min, Math.min(max, value));
     }
 
-    private record MaskMesh(List<FaceQuad> faces, boolean truncated) {
-    }
-
-    private record FaceQuad(
-            float x0, float y0, float z0,
-            float x1, float y1, float z1,
-            float x2, float y2, float z2,
-            float x3, float y3, float z3,
-            float nx, float ny, float nz) {
-
-        static FaceQuad of(int x, int y, int z, Direction direction) {
-            float minX = x;
-            float minY = y;
-            float minZ = z;
-            float maxX = x + 1.0f;
-            float maxY = y + 1.0f;
-            float maxZ = z + 1.0f;
-
-            return switch (direction) {
-                case DOWN -> new FaceQuad(
-                        minX, minY - FACE_OFFSET, maxZ,
-                        maxX, minY - FACE_OFFSET, maxZ,
-                        maxX, minY - FACE_OFFSET, minZ,
-                        minX, minY - FACE_OFFSET, minZ,
-                        0.0f, -1.0f, 0.0f);
-                case UP -> new FaceQuad(
-                        minX, maxY + FACE_OFFSET, minZ,
-                        maxX, maxY + FACE_OFFSET, minZ,
-                        maxX, maxY + FACE_OFFSET, maxZ,
-                        minX, maxY + FACE_OFFSET, maxZ,
-                        0.0f, 1.0f, 0.0f);
-                case NORTH -> new FaceQuad(
-                        maxX, minY, minZ - FACE_OFFSET,
-                        maxX, maxY, minZ - FACE_OFFSET,
-                        minX, maxY, minZ - FACE_OFFSET,
-                        minX, minY, minZ - FACE_OFFSET,
-                        0.0f, 0.0f, -1.0f);
-                case SOUTH -> new FaceQuad(
-                        minX, minY, maxZ + FACE_OFFSET,
-                        minX, maxY, maxZ + FACE_OFFSET,
-                        maxX, maxY, maxZ + FACE_OFFSET,
-                        maxX, minY, maxZ + FACE_OFFSET,
-                        0.0f, 0.0f, 1.0f);
-                case WEST -> new FaceQuad(
-                        minX - FACE_OFFSET, minY, minZ,
-                        minX - FACE_OFFSET, maxY, minZ,
-                        minX - FACE_OFFSET, maxY, maxZ,
-                        minX - FACE_OFFSET, minY, maxZ,
-                        -1.0f, 0.0f, 0.0f);
-                case EAST -> new FaceQuad(
-                        maxX + FACE_OFFSET, minY, maxZ,
-                        maxX + FACE_OFFSET, maxY, maxZ,
-                        maxX + FACE_OFFSET, maxY, minZ,
-                        maxX + FACE_OFFSET, minY, minZ,
-                        1.0f, 0.0f, 0.0f);
-            };
-        }
-
-        void render(PoseStack.Pose pose, VertexConsumer buffer, ProposalColorAllocator.Color color) {
-            vertex(pose, buffer, color, x0, y0, z0);
-            vertex(pose, buffer, color, x1, y1, z1);
-            vertex(pose, buffer, color, x2, y2, z2);
-            vertex(pose, buffer, color, x3, y3, z3);
-        }
-
-        private void vertex(PoseStack.Pose pose, VertexConsumer buffer, ProposalColorAllocator.Color color,
-                            float x, float y, float z) {
-            buffer.addVertex(pose, x, y, z)
-                    .setColor(toByte(color.r()), toByte(color.g()), toByte(color.b()), toByte(color.a()))
-                    .setLight(LightTexture.FULL_BRIGHT)
-                    .setNormal(pose, nx, ny, nz);
-        }
-
-        private static int toByte(float value) {
-            return Math.max(0, Math.min(255, Math.round(value * 255.0f)));
-        }
+    private static int toByte(float value) {
+        return Math.max(0, Math.min(255, Math.round(value * 255.0f)));
     }
 
     private ProposalMaskHologramRenderer() {

@@ -115,12 +115,18 @@ class ProposalRegionCache {
         }
     }
 
-    synchronized void evictIfUnoccupied(RegionKey key) {
+    /**
+     * Drops a region's proposals unless a player is within {@code keepRadius} regions of it.
+     * The radius must match the radius regions are loaded with, or neighbours loaded for a player
+     * are evicted while that player still stands next to them.
+     */
+    synchronized void evictIfUnoccupied(RegionKey key, int keepRadius) {
         if (!loadedRegions.contains(key)) return;
         for (Player player : Bukkit.getOnlinePlayers()) {
             RegionKey playerRegion = RegionKey.fromBlock(
                     player.getLocation().getBlockX(), player.getLocation().getBlockZ());
-            if (playerRegion.equals(key)) return;
+            if (Math.abs(playerRegion.rx() - key.rx()) <= keepRadius
+                    && Math.abs(playerRegion.rz() - key.rz()) <= keepRadius) return;
         }
         Set<String> ids = regionProposalIds.remove(key);
         if (ids != null) {
