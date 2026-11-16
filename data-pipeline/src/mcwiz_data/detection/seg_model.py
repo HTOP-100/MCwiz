@@ -1,19 +1,42 @@
 from __future__ import annotations
 
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
+NORM_BATCH = "batch"
+NORM_GROUP = "group"
+NORMS = (NORM_BATCH, NORM_GROUP)
+GROUP_NORM_GROUPS = 8
+
+
+def make_norm(norm: str, channels: int) -> nn.Module:
+    """Normalization layer for a conv block.
+
+    BatchNorm makes the model depend on batch statistics during training and on
+    running averages afterwards. BEV tiles are so heterogeneous (deep stone,
+    open sky, dense builds) that the two disagree: held-out precision swung
+    between 0.27 and 0.76 from epoch to epoch. GroupNorm has no such split.
+    """
+    if norm == NORM_BATCH:
+        return nn.BatchNorm2d(channels)
+    if norm == NORM_GROUP:
+        return nn.GroupNorm(math.gcd(GROUP_NORM_GROUPS, channels), channels)
+    raise ValueError(f"Unknown norm: {norm!r}. Expected one of: {', '.join(NORMS)}")
+
+
 class ConvBlock(nn.Module):
-    def __init__(self, in_channels: int, out_channels: int):
+    def __init__(self, in_channels: int, out_channels: int, norm: str = NORM_BATCH):
         super().__init__()
         self.net = nn.Sequential(
             nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            make_norm(norm, out_channels),
             nn.ReLU(inplace=True),
             nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            make_norm(norm, out_channels),
             nn.ReLU(inplace=True),
         )
 
@@ -22,27 +45,33 @@ class ConvBlock(nn.Module):
 
 
 class BEVUNet(nn.Module):
-    """Small U-Net for X/Z built-area segmentation."""
+    """Small U-Net for X/Z built-area segmentation.
+
+    `norm` defaults to BatchNorm so checkpoints saved before the option existed
+    still load; their config has no `norm` key.
+    """
 
     def __init__(
         self,
         in_channels: int,
         base_channels: int = 32,
         out_channels: int = 1,
+        norm: str = NORM_BATCH,
     ):
         super().__init__()
         c = base_channels
-        self.enc1 = ConvBlock(in_channels, c)
-        self.enc2 = ConvBlock(c, c * 2)
-        self.enc3 = ConvBlock(c * 2, c * 4)
-        self.bottleneck = ConvBlock(c * 4, c * 8)
+        self.norm = norm
+        self.enc1 = ConvBlock(in_channels, c, norm)
+        self.enc2 = ConvBlock(c, c * 2, norm)
+        self.enc3 = ConvBlock(c * 2, c * 4, norm)
+        self.bottleneck = ConvBlock(c * 4, c * 8, norm)
 
         self.up3 = nn.ConvTranspose2d(c * 8, c * 4, kernel_size=2, stride=2)
-        self.dec3 = ConvBlock(c * 8, c * 4)
+        self.dec3 = ConvBlock(c * 8, c * 4, norm)
         self.up2 = nn.ConvTranspose2d(c * 4, c * 2, kernel_size=2, stride=2)
-        self.dec2 = ConvBlock(c * 4, c * 2)
+        self.dec2 = ConvBlock(c * 4, c * 2, norm)
         self.up1 = nn.ConvTranspose2d(c * 2, c, kernel_size=2, stride=2)
-        self.dec1 = ConvBlock(c * 2, c)
+        self.dec1 = ConvBlock(c * 2, c, norm)
         self.head = nn.Conv2d(c, out_channels, kernel_size=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

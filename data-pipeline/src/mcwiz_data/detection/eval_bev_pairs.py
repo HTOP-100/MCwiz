@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
-from mcwiz_data.detection.seg_model import BEVUNet
+from mcwiz_data.detection.seg_model import NORM_BATCH, BEVUNet
 from mcwiz_data.detection.train_bev_pairs import PairedBEVDataset
 
 
@@ -57,7 +57,11 @@ def evaluate_bev_pairs(
     if not indices:
         raise ValueError(f"No samples from regions {sorted(wanted)} in {data_dir}")
 
-    model = BEVUNet(in_channels=int(config["in_channels"]), base_channels=int(config.get("base_channels", 32)))
+    model = BEVUNet(
+        in_channels=int(config["in_channels"]),
+        base_channels=int(config.get("base_channels", 32)),
+        norm=config.get("norm", NORM_BATCH),
+    )
     model.load_state_dict(torch.load(model_dir / "bev_unet.pt", map_location=device))
     model.to(device).eval()
 

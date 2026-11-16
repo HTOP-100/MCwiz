@@ -217,6 +217,9 @@ def train_bev_detector(
 @click.option("--split-by", type=click.Choice(["sample", "region"]), default="sample",
               help="Validation split unit. region holds out whole Anvil regions, which avoids "
                    "tiles of one build landing in both train and val")
+@click.option("--norm", type=click.Choice(["group", "batch"]), default="group",
+              help="Normalization layers. batch reproduces models trained before November 2026, "
+                   "but its held-out scores are unstable on BEV tiles")
 def train_bev_pairs(
     data_dir: Path,
     output_dir: Path,
@@ -230,6 +233,7 @@ def train_bev_pairs(
     feature_mode: str,
     seed: int,
     split_by: str,
+    norm: str,
 ):
     """Train BEV U-Net from paired clean-vs-target samples."""
     from mcwiz_data.detection.train_bev_pairs import train_bev_pairs as _train
@@ -247,6 +251,7 @@ def train_bev_pairs(
         feature_mode=feature_mode,
         seed=seed,
         split_by=split_by,
+        norm=norm,
     )
     click.echo(f"Training complete. Final train loss: {result['final_train_loss']:.4f}")
     if result["final_val_loss"] is not None:

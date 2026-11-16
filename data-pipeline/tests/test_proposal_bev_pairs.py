@@ -5,9 +5,12 @@ import json
 
 import numpy as np
 import pytest
+import torch
 
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
+from mcwiz_data.detection.bev_scanner import BEVWorldScanner
+from mcwiz_data.detection.seg_model import BEVUNet
 from mcwiz_data.detection.diff_proposals import DiffProposal, decode_mask_bits, encode_mask_bits
 from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs, normalize_region_name
 from mcwiz_data.detection.proposal_bev_pairs import (
@@ -248,6 +251,7 @@ def test_train_bev_pairs_region_split_smoke(tmp_path):
 
     config = json.loads((output_dir / "config.json").read_text())
     assert config["split_by"] == "region"
+    assert config["norm"] == "group"
     assert len(config["val_regions"]) == 1
     assert config["train_samples"] == 2 and config["val_samples"] == 2
     assert set(config["best_metrics"]) >= {"iou", "precision", "recall", "f1"}
@@ -266,6 +270,38 @@ def test_train_bev_pairs_region_split_smoke(tmp_path):
     # Naming a training region is allowed, but the report must not call it held out.
     train_region = next(e["region"] for e in manifest if e["region"] not in config["val_regions"])
     assert evaluate_bev_pairs(data_dir, output_dir, regions=[train_region], device="cpu")["held_out"] is False
+
+
+def test_group_norm_unet_has_no_batch_statistics():
+    model = BEVUNet(in_channels=len(BEV_FEATURE_NAMES), base_channels=2, norm="group")
+
+    assert not any(isinstance(module, torch.nn.BatchNorm2d) for module in model.modules())
+    assert not any("running_mean" in key for key in model.state_dict())
+    # Same output for a tile whether it is scored alone or inside a batch.
+    model.train(True)
+    batch = torch.randn(3, len(BEV_FEATURE_NAMES), 16, 16)
+    assert torch.allclose(model(batch)[:1], model(batch[:1]), atol=1e-5)
+
+    with pytest.raises(ValueError):
+        BEVUNet(in_channels=4, base_channels=2, norm="layer")
+
+
+def test_bev_scanner_loads_group_norm_model(tmp_path):
+    _, palette_path = make_palette(tmp_path)
+    model = BEVUNet(in_channels=len(BEV_FEATURE_NAMES), base_channels=2, norm="group")
+    model_path = tmp_path / "bev_unet.pt"
+    torch.save(model.state_dict(), model_path)
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "in_channels": len(BEV_FEATURE_NAMES),
+        "base_channels": 2,
+        "norm": "group",
+        "tile_shape": [16, 16, 16],
+    }))
+
+    scanner = BEVWorldScanner(model_path, config_path, palette_path, device="cpu")
+
+    assert scanner.model.norm == "group"
 
 
 def test_normalize_region_name_accepts_all_spellings():

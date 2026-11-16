@@ -25,6 +25,10 @@ labeling-mod/run/
 # Built training datasets (root only: models/bev_pairs_* metadata is tracked)
 /bev_pairs*/
 
+# Run logs
+*.log
+*.pid
+
 # Private / machine-local
 conversations.json
 .claude/settings.local.json

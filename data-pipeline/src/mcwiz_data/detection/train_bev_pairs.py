@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader, Dataset, Subset
 
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
 from mcwiz_data.detection.paired_bev import PAIRED_FEATURE_NAMES, TARGET_FEATURE_MODE, validate_feature_mode
-from mcwiz_data.detection.seg_model import BEVUNet, segmentation_loss
+from mcwiz_data.detection.seg_model import NORM_GROUP, BEVUNet, segmentation_loss
 
 
 TargetMode = Literal["weak", "label", "combined"]
@@ -126,6 +126,7 @@ def train_bev_pairs(
     seed: int = 42,
     device: str = "auto",
     split_by: SplitBy = "sample",
+    norm: str = NORM_GROUP,
 ) -> dict:
     """Train BEV U-Net from clean-vs-target paired BEV samples.
 
@@ -168,7 +169,7 @@ def train_bev_pairs(
 
     sample = dataset[0]
     in_channels = int(sample["features"].shape[0])
-    model = BEVUNet(in_channels=in_channels, base_channels=base_channels).to(device)
+    model = BEVUNet(in_channels=in_channels, base_channels=base_channels, norm=norm).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     pos_weight_tensor = torch.tensor([pos_weight], dtype=torch.float32, device=device) if pos_weight > 0 else None
@@ -236,6 +237,7 @@ def train_bev_pairs(
         "source_feature_names": dataset.source_feature_names,
         "in_channels": in_channels,
         "base_channels": base_channels,
+        "norm": norm,
         "tile_shape": source_config.get("tile_shape"),
         "target_mode": target_mode,
         "epochs": epochs,

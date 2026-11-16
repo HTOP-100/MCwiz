@@ -70,7 +70,11 @@ class BEVWorldScanner:
                 "Train paired/reviewed data with feature_mode='target' or use a scanner that can provide clean-world inputs."
             )
 
-        self.model = BEVUNet(in_channels=in_channels, base_channels=base_channels)
+        self.model = BEVUNet(
+            in_channels=in_channels,
+            base_channels=base_channels,
+            norm=self.config.get("norm", "batch"),
+        )
         self.model.load_state_dict(_load_state_dict(model_path, device))
         self.model.to(device)
         self.model.eval()
