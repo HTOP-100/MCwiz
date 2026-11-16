@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "mcwiz-labeler",
+  "version": "${version}",
+  "name": "MCwiz Labeler",
+  "description": "In-game structure labeling tool for ML training data collection",
+  "authors": ["MCwiz"],
+  "contact": {},
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.mcwiz.labeler.MCwizLabelerClient"]
+  },
+  "accessWidener": "mcwiz-labeler.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.10",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

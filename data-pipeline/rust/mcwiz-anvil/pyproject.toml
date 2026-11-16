@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mcwiz-anvil"
+version = "0.1.0"
+requires-python = ">=3.10"
+description = "Optional Rust Anvil region loader accelerator for MCwiz"
+
+[tool.maturin]
+module-name = "mcwiz_anvil"
+features = ["pyo3/extension-module"]

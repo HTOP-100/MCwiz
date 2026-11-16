@@ -1,0 +1,31 @@
+# Python
+**/__pycache__/
+**/.pytest_cache/
+**/*.egg-info/
+*.pyc
+venv/
+pytest-temp/
+
+# Rust
+**/target/
+
+# Gradle / Java
+**/.gradle/
+**/build/
+labeling-mod/run/
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+
+# Generated data and model artifacts (regenerable; kept out of git)
+*.npz
+*.pt
+*.mca
+*.mcrmaskregion
+
+# World dump that currently sits inside the Python package tree
+data-pipeline/src/mcwiz_data/detection/PreGenMC-*/
+
+# Private / machine-local
+conversations.json
+.claude/settings.local.json
+.superpowers/

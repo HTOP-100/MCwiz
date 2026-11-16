@@ -1,0 +1,14 @@
+[package]
+name = "mcwiz-anvil"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "mcwiz_anvil"
+crate-type = ["cdylib"]
+
+[dependencies]
+fastnbt = "2"
+flate2 = "1"
+numpy = "0.23"
+pyo3 = { version = "0.23", features = ["extension-module"] }

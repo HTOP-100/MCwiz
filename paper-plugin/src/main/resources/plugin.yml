@@ -1,0 +1,14 @@
+name: MCwizLabeler
+version: 0.1.0
+main: com.mcwiz.labeler.paper.MCwizLabelerPaperPlugin
+api-version: '1.21'
+author: MCwiz
+description: Server-side collaboration and canonical export layer for MCwiz Labeler.
+commands:
+  mcwizlabel:
+    description: MCwiz label collaboration administration.
+    usage: /mcwizlabel <sessions|export|export-all|diff-import|review-export|raw-mask-status|leave>
+permissions:
+  mcwizlabeler.use:
+    description: Allows using MCwiz label collaboration sessions.
+    default: true
