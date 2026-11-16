@@ -45,6 +45,7 @@ from mcwiz_data.io.unified import BlockState
 
 
 DIFF_PROPOSAL_FORMAT = "mcwiz_diff_proposal_v1"
+REVIEWED_DIFF_FORMAT = "mcwiz_reviewed_diff_v1"
 RAW_REGION_DIFF_FORMAT = "mcwiz_raw_region_diff_v1"
 RAW_MASK_CACHE_FORMAT = "mcwiz_raw_mask_cache_v1"
 RAW_MASK_TILE_MAGIC = b"MCRMSK1\0"
@@ -4348,6 +4349,23 @@ def decode_mask_bits(encoded: str, shape: tuple[int, int, int]) -> np.ndarray:
     return out.reshape(shape)
 
 
+def decode_java_mask_bits(encoded: str, shape: tuple[int, int, int]) -> np.ndarray:
+    """Decode a mask written by the Paper plugin into a `(width, height, length)` array.
+
+    Java `MaskState.maskBytes()` stores voxel `(x, y, z)` at bit
+    `(y * length + z) * width + x`, which is not the order `encode_mask_bits`
+    uses. Proposal JSON written by Python carries the same `mask_bit_order`
+    string as Java does, so the writer has to be told apart by `format`.
+    """
+    width, height, length = shape
+    total = width * height * length
+    raw = np.frombuffer(base64.b64decode(encoded), dtype=np.uint8)
+    bits = np.unpackbits(raw, bitorder="little")
+    if bits.size < total:
+        bits = np.concatenate([bits, np.zeros(total - bits.size, dtype=np.uint8)])
+    return bits[:total].astype(bool).reshape(height, length, width).transpose(2, 0, 1)
+
+
 def build_column_mask(mask: np.ndarray) -> dict:
     mask = np.asarray(mask, dtype=bool)
     width, _, length = mask.shape
@@ -4578,7 +4596,11 @@ def review_record_from_json(entry: dict, source: Path) -> ReviewRecord | None:
     dims = entry.get("dimensions", {})
     try:
         shape = (int(dims["width"]), int(dims["height"]), int(dims["length"]))
-        mask = decode_mask_bits(str(entry["mask_bits_base64"]), shape)
+        if str(entry.get("format", "")) == REVIEWED_DIFF_FORMAT:
+            # Exported by the Paper plugin, which uses the Java bit order.
+            mask = decode_java_mask_bits(str(entry["mask_bits_base64"]), shape)
+        else:
+            mask = decode_mask_bits(str(entry["mask_bits_base64"]), shape)
         record_id = str(entry.get("id") or entry.get("session") or source.stem)
         category = str(entry.get("primary_category") or entry.get("category") or "unknown_modified")
         tags = entry.get("tags", [])
