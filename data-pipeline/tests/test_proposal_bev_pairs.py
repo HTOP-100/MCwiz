@@ -9,6 +9,7 @@ import pytest
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
 from mcwiz_data.detection.diff_proposals import DiffProposal, decode_mask_bits, encode_mask_bits
+from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs, normalize_region_name
 from mcwiz_data.detection.proposal_bev_pairs import (
     build_proposal_bev_pair_dataset,
     decode_mask_bits_fast,
@@ -251,3 +252,23 @@ def test_train_bev_pairs_region_split_smoke(tmp_path):
     assert config["train_samples"] == 2 and config["val_samples"] == 2
     assert set(config["best_metrics"]) >= {"iou", "precision", "recall", "f1"}
     assert result["val_regions"] == config["val_regions"]
+
+    report = evaluate_bev_pairs(data_dir, output_dir, device="cpu")
+
+    assert report["held_out"] is True
+    assert report["regions"] == [normalize_region_name(config["val_regions"][0])]
+    assert report["samples"] == 2
+    assert report["positive_columns"] == 2 * 16
+    assert report["negative_columns"] == 2 * (256 - 16)
+    assert {"model@0.5", "rule:crafted_or_functional"} <= set(report["metrics"])
+    assert json.loads((output_dir / "eval.json").read_text())["samples"] == 2
+
+    # Naming a training region is allowed, but the report must not call it held out.
+    train_region = next(e["region"] for e in manifest if e["region"] not in config["val_regions"])
+    assert evaluate_bev_pairs(data_dir, output_dir, regions=[train_region], device="cpu")["held_out"] is False
+
+
+def test_normalize_region_name_accepts_all_spellings():
+    assert normalize_region_name("r.-3.-4.mca") == "r.-3.-4"
+    assert normalize_region_name("r.-3.-4") == "r.-3.-4"
+    assert normalize_region_name("-3,-4") == "r.-3.-4"

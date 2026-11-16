@@ -265,6 +265,53 @@ def train_bev_pairs(
 
 
 @main.command()
+@click.argument("data_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("model_dir", type=click.Path(exists=True, path_type=Path))
+@click.option("--region", "regions", multiple=True,
+              help="Region to evaluate on, e.g. r.-1.-1; can be repeated. "
+                   "Defaults to the regions held out during training")
+@click.option("--min-blob-columns", default=16,
+              help="A background tile counts as a false alarm from this many predicted columns")
+@click.option("--output", "-o", type=click.Path(path_type=Path), default=None,
+              help="Where to write the JSON report (defaults to model_dir/eval.json)")
+def eval_bev_pairs(
+    data_dir: Path,
+    model_dir: Path,
+    regions: tuple[str, ...],
+    min_blob_columns: int,
+    output: Path | None,
+):
+    """Report column-level metrics of a BEV model on held-out regions."""
+    from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs
+
+    result = evaluate_bev_pairs(
+        data_dir=data_dir,
+        model_dir=model_dir,
+        regions=regions or None,
+        min_blob_columns=min_blob_columns,
+        output_path=output,
+    )
+    scope = "held-out regions" if result["held_out"] else "regions (NOT all held out)"
+    click.echo(f"Evaluated {result['samples']} samples from {len(result['regions']) or 'all'} {scope}")
+    click.echo(f"Labelled columns: {result['positive_columns']} positive, {result['negative_columns']} negative")
+    for name, values in result["metrics"].items():
+        click.echo(
+            f"  {name:<28} precision={values['precision']:.4f} "
+            f"recall={values['recall']:.4f} iou={values['iou']:.4f}"
+        )
+    if result["unlabeled_predicted_positive_ratio"] is not None:
+        click.echo(
+            f"Unlabelled columns predicted positive: {result['unlabeled_predicted_positive_ratio']:.2%} "
+            f"of {result['unlabeled_columns']}"
+        )
+    click.echo(
+        f"Background tiles with a false blob of >= {result['min_blob_columns']} columns: "
+        f"{result['background_tiles_with_false_blob']} of {result['background_tiles']}"
+    )
+    click.echo(f"Report: {result['output_path']}")
+
+
+@main.command()
 @click.argument("world_dir", type=click.Path(exists=True, path_type=Path))
 @click.option("--model-dir", type=click.Path(exists=True, path_type=Path), required=True,
               help="Directory containing bev_unet.pt and config.json")
