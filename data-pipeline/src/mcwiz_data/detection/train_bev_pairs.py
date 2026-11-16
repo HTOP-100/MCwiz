@@ -15,6 +15,7 @@ from mcwiz_data.detection.seg_model import BEVUNet, segmentation_loss
 
 TargetMode = Literal["weak", "label", "combined"]
 FeatureMode = Literal["target", "paired"]
+SplitBy = Literal["sample", "region"]
 
 
 class PairedBEVDataset(Dataset):
@@ -124,8 +125,14 @@ def train_bev_pairs(
     feature_mode: FeatureMode = TARGET_FEATURE_MODE,
     seed: int = 42,
     device: str = "auto",
+    split_by: SplitBy = "sample",
 ) -> dict:
-    """Train BEV U-Net from clean-vs-target paired BEV samples."""
+    """Train BEV U-Net from clean-vs-target paired BEV samples.
+
+    `split_by="region"` holds out whole Anvil regions for validation. Tiles of
+    one build land in the same split, so the validation score is not inflated
+    by neighbouring tiles of a build the model already saw.
+    """
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -135,7 +142,15 @@ def train_bev_pairs(
 
     feature_mode = validate_feature_mode(feature_mode)
     dataset = PairedBEVDataset(data_dir, target_mode=target_mode, feature_mode=feature_mode)
-    train_indices, val_indices = _split_indices(len(dataset), val_ratio=val_ratio, seed=seed)
+    val_regions: list[str] = []
+    if split_by == "region":
+        train_indices, val_indices, val_regions = _split_indices_by_region(
+            dataset.manifest, val_ratio=val_ratio, seed=seed
+        )
+    elif split_by == "sample":
+        train_indices, val_indices = _split_indices(len(dataset), val_ratio=val_ratio, seed=seed)
+    else:
+        raise ValueError(f"Unknown split_by: {split_by!r}. Expected 'sample' or 'region'")
 
     train_loader = DataLoader(
         Subset(dataset, train_indices),
@@ -162,6 +177,7 @@ def train_bev_pairs(
     best_score = float("-inf")
     best_state: dict[str, torch.Tensor] | None = None
     best_epoch = -1
+    best_metrics: dict[str, float] = {}
     for epoch in range(epochs):
         train_metrics = _run_epoch(
             model=model,
@@ -192,6 +208,7 @@ def train_bev_pairs(
         if score > best_score:
             best_score = score
             best_epoch = epoch
+            best_metrics = dict(score_metrics)
             best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
 
         msg = (
@@ -225,12 +242,15 @@ def train_bev_pairs(
         "batch_size": batch_size,
         "lr": lr,
         "val_ratio": val_ratio,
+        "split_by": split_by,
+        "val_regions": val_regions,
         "pos_weight": pos_weight,
         "train_samples": len(train_indices),
         "val_samples": len(val_indices),
         "best_epoch": best_epoch,
         "best_metric": "val_iou" if val_indices else "train_iou",
         "best_score": best_score if history else None,
+        "best_metrics": best_metrics,
         "final_train_loss": history[-1]["train_loss"] if history else None,
         "final_val_loss": history[-1].get("val_loss") if history else None,
         "final_train_iou": history[-1].get("train_iou") if history else None,
@@ -243,6 +263,12 @@ def train_bev_pairs(
     return {
         "final_train_loss": config["final_train_loss"],
         "final_val_loss": config["final_val_loss"],
+        "best_epoch": best_epoch,
+        "best_metric": config["best_metric"],
+        "best_metrics": best_metrics,
+        "train_samples": len(train_indices),
+        "val_samples": len(val_indices),
+        "val_regions": val_regions,
         "model_path": str(model_path),
         "config_path": str(output_dir / "config.json"),
     }
@@ -335,3 +361,40 @@ def _split_indices(n: int, val_ratio: float, seed: int) -> tuple[list[int], list
     val_indices = indices[:val_count].tolist()
     train_indices = indices[val_count:].tolist()
     return train_indices, val_indices
+
+
+def _split_indices_by_region(
+    manifest: list[dict],
+    val_ratio: float,
+    seed: int,
+) -> tuple[list[int], list[int], list[str]]:
+    """Split samples so that every Anvil region is entirely train or entirely val."""
+    by_region: dict[str, list[int]] = {}
+    for index, entry in enumerate(manifest):
+        region = entry.get("region")
+        if not region:
+            raise ValueError("split_by='region' requires a 'region' field on every manifest entry")
+        by_region.setdefault(str(region), []).append(index)
+
+    if val_ratio <= 0:
+        return list(range(len(manifest))), [], []
+    if len(by_region) < 2:
+        raise ValueError("split_by='region' needs samples from at least 2 regions")
+
+    region_names = sorted(by_region)
+    rng = np.random.default_rng(seed)
+    rng.shuffle(region_names)
+
+    wanted = max(1, int(round(len(manifest) * val_ratio)))
+    val_regions: list[str] = []
+    val_indices: list[int] = []
+    # Always leave at least one region for training.
+    for region in region_names[:-1]:
+        if len(val_indices) >= wanted:
+            break
+        val_regions.append(region)
+        val_indices.extend(by_region[region])
+
+    held_out = set(val_regions)
+    train_indices = [index for region in region_names if region not in held_out for index in by_region[region]]
+    return sorted(train_indices), sorted(val_indices), sorted(val_regions)

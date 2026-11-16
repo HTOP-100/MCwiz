@@ -214,6 +214,9 @@ def train_bev_detector(
 @click.option("--feature-mode", type=click.Choice(["target", "paired"]), default="target",
               help="Model input features: target is deployable with detect-bev; paired keeps clean/delta channels")
 @click.option("--seed", default=42, help="Random seed")
+@click.option("--split-by", type=click.Choice(["sample", "region"]), default="sample",
+              help="Validation split unit. region holds out whole Anvil regions, which avoids "
+                   "tiles of one build landing in both train and val")
 def train_bev_pairs(
     data_dir: Path,
     output_dir: Path,
@@ -226,6 +229,7 @@ def train_bev_pairs(
     pos_weight: float,
     feature_mode: str,
     seed: int,
+    split_by: str,
 ):
     """Train BEV U-Net from paired clean-vs-target samples."""
     from mcwiz_data.detection.train_bev_pairs import train_bev_pairs as _train
@@ -242,10 +246,21 @@ def train_bev_pairs(
         pos_weight=pos_weight,
         feature_mode=feature_mode,
         seed=seed,
+        split_by=split_by,
     )
     click.echo(f"Training complete. Final train loss: {result['final_train_loss']:.4f}")
     if result["final_val_loss"] is not None:
         click.echo(f"Final val loss: {result['final_val_loss']:.4f}")
+    click.echo(f"Samples: {result['train_samples']} train, {result['val_samples']} val")
+    if result["val_regions"]:
+        click.echo(f"Held-out regions: {', '.join(result['val_regions'])}")
+    best = result["best_metrics"]
+    if best:
+        click.echo(
+            f"Best epoch {result['best_epoch'] + 1} ({result['best_metric']}): "
+            f"iou={best['iou']:.4f} precision={best['precision']:.4f} "
+            f"recall={best['recall']:.4f} f1={best['f1']:.4f}"
+        )
     click.echo(f"Model saved to: {result['model_path']}")
 
 
@@ -976,6 +991,127 @@ def build_reviewed_bev_pairs(
     click.echo(f"Loaded verified review records: {result['reviews']}")
     click.echo(f"Skipped unreviewed tiles: {result['skipped_unreviewed']}")
     click.echo(f"Skipped tiles missing clean chunks: {result['skipped_missing_clean_chunks']}")
+
+
+@main.command()
+@click.argument("clean_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("target_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("proposals_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("output_dir", type=click.Path(path_type=Path))
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="Base palette.json. An updated copy is saved into output_dir.")
+@click.option("--tile-x", default=64, help="Sample tile X size")
+@click.option("--tile-y", default=64, help="Sample tile Y size")
+@click.option("--tile-z", default=64, help="Sample tile Z size")
+@click.option("--x-stride", default=64, help="Tile stride in X")
+@click.option("--z-stride", default=64, help="Tile stride in Z")
+@click.option("--y-stride", default=64, help="Tile stride in Y")
+@click.option("--y-min", default=-64, help="Minimum world Y to sample")
+@click.option("--y-max", default=320, help="Maximum world Y to sample, exclusive")
+@click.option("--region", "regions", multiple=True,
+              help="Specific region to use, e.g. r.-1.-1; can be repeated")
+@click.option("--max-regions", default=None, type=int, help="Debug limit on regions")
+@click.option("--max-samples", default=None, type=int, help="Maximum samples to write")
+@click.option("--min-positive-columns", default=4,
+              help="A tile with at least this many proposal columns is always kept")
+@click.option("--negative-ratio", default=1.0, type=float,
+              help="Background tiles sampled per positive tile, per region")
+@click.option("--min-background-per-region", default=2,
+              help="Background tiles sampled from a region even if it has no positive tiles")
+@click.option("--max-changed-column-ratio", default=0.85, type=float,
+              help="Skip background tiles whose changed-column ratio exceeds this value")
+@click.option("--include-landscape/--no-include-landscape", default=False,
+              help="Treat landscape-layer proposals as positive instead of ignoring them")
+@click.option("--min-proposal-voxels", default=0,
+              help="Ignore proposals smaller than this instead of treating them as positive")
+@click.option("--seed", default=42, help="Random seed for background sampling")
+@click.option("--feature-mode", type=click.Choice(["target", "paired"]), default="target",
+              help="Saved training features: target is deployable with detect-bev; paired keeps clean/delta channels")
+@click.option("--allow-missing-clean-chunks", is_flag=True,
+              help="Do not skip tiles whose target chunks are absent from the clean world")
+def build_proposal_bev_pairs(
+    clean_world_dir: Path,
+    target_world_dir: Path,
+    proposals_dir: Path,
+    output_dir: Path,
+    palette: Path,
+    tile_x: int,
+    tile_y: int,
+    tile_z: int,
+    x_stride: int,
+    z_stride: int,
+    y_stride: int,
+    y_min: int,
+    y_max: int,
+    regions: tuple[str, ...],
+    max_regions: int | None,
+    max_samples: int | None,
+    min_positive_columns: int,
+    negative_ratio: float,
+    min_background_per_region: int,
+    max_changed_column_ratio: float,
+    include_landscape: bool,
+    min_proposal_voxels: int,
+    seed: int,
+    feature_mode: str,
+    allow_missing_clean_chunks: bool,
+):
+    """Build weakly labelled BEV samples from unreviewed contextual diff proposals.
+
+    Proposal columns are positive, columns identical in both worlds are
+    negative, and every other changed column is excluded from the loss.
+    """
+    from mcwiz_data.detection.proposal_bev_pairs import build_proposal_bev_pair_dataset
+
+    def parse_region(value: str) -> tuple[int, int]:
+        text = value.strip()
+        if text.startswith("r."):
+            text = text[2:]
+        parts = text.replace(",", ".").split(".")
+        if len(parts) != 2:
+            raise click.BadParameter(f"region must look like rx,rz or r.rx.rz, got {value!r}")
+        return int(parts[0]), int(parts[1])
+
+    result = build_proposal_bev_pair_dataset(
+        clean_world_dir=clean_world_dir,
+        target_world_dir=target_world_dir,
+        proposals_dir=proposals_dir,
+        output_dir=output_dir,
+        palette_path=palette,
+        tile_shape=(tile_x, tile_y, tile_z),
+        x_stride=x_stride,
+        z_stride=z_stride,
+        y_stride=y_stride,
+        y_min=y_min,
+        y_max=y_max,
+        regions=tuple(parse_region(region) for region in regions) if regions else None,
+        max_regions=max_regions,
+        max_samples=max_samples,
+        min_positive_columns=min_positive_columns,
+        negative_ratio=negative_ratio,
+        min_background_per_region=min_background_per_region,
+        max_changed_column_ratio=max_changed_column_ratio,
+        include_landscape=include_landscape,
+        min_proposal_voxels=min_proposal_voxels,
+        seed=seed,
+        feature_mode=feature_mode,
+        require_clean_coverage=not allow_missing_clean_chunks,
+    )
+    click.echo(
+        f"Wrote {result['samples']} samples from {result['regions']} regions to {result['output_dir']} "
+        f"({result['positive_samples']} positive, {result['background_samples']} background)"
+    )
+    click.echo(f"Proposals used: {result['proposals']}; skipped landscape: {result['skipped_landscape']}")
+    click.echo(
+        f"Skipped tiles: empty={result['skipped_empty']} mismatched={result['skipped_mismatched']} "
+        f"missing_clean_chunks={result['skipped_missing_clean_chunks']}"
+    )
+    click.echo(f"Positive columns unchanged vs clean: {result['positive_unchanged_ratio']:.4%}")
+    if result["positive_unchanged_ratio"] > 0.01:
+        click.echo(
+            "WARNING: proposal masks do not line up with the clean-vs-target diff. "
+            "Check that the worlds match the ones the proposals were built from."
+        )
 
 
 if __name__ == "__main__":
