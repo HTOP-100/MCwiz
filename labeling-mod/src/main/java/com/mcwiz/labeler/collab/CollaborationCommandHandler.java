@@ -1,11 +1,23 @@
 package com.mcwiz.labeler.collab;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 
+import java.util.List;
+
 public final class CollaborationCommandHandler {
+    /** Free-word arguments keep accepting anything; these only make Tab list the usual values. */
+    private static final SuggestionProvider<FabricClientCommandSource> REVIEW_STATUSES =
+            (context, builder) -> SharedSuggestionProvider.suggest(
+                    List.of("accepted", "rejected_hard", "rejected_ignore"), builder);
+    private static final SuggestionProvider<FabricClientCommandSource> CATEGORIES =
+            (context, builder) -> SharedSuggestionProvider.suggest(LabelWorkflow.categoryIds(), builder);
+
     public static void register() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommandManager.literal("mcwizcollab")
@@ -17,7 +29,7 @@ public final class CollaborationCommandHandler {
                                         return 1;
                                     })))
                     .then(ClientCommandManager.literal("new")
-                            .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                            .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                     .executes(context -> {
                                         String category = StringArgumentType.getString(context, "category");
                                         String id = category + "-" + Long.toUnsignedString(System.currentTimeMillis(), 36);
@@ -45,7 +57,7 @@ public final class CollaborationCommandHandler {
                                 return 1;
                             }))
                     .then(ClientCommandManager.literal("choose-category")
-                            .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                            .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                     .executes(context -> {
                                         LabelWorkflow.chooseCategory(StringArgumentType.getString(context, "category"));
                                         return 1;
@@ -57,7 +69,7 @@ public final class CollaborationCommandHandler {
                                 return 1;
                             }))
                     .then(ClientCommandManager.literal("category")
-                            .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                            .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                     .executes(context -> {
                                         CollaborationClient.sendMetadata(
                                                 StringArgumentType.getString(context, "category"),
@@ -80,7 +92,7 @@ public final class CollaborationCommandHandler {
                                 return 1;
                             }))
                     .then(ClientCommandManager.literal("review")
-                            .then(ClientCommandManager.argument("status", StringArgumentType.word())
+                            .then(ClientCommandManager.argument("status", StringArgumentType.word()).suggests(REVIEW_STATUSES)
                                     .executes(context -> {
                                         CollaborationClient.sendReview(
                                                 StringArgumentType.getString(context, "status"),
@@ -90,7 +102,7 @@ public final class CollaborationCommandHandler {
                                         context.getSource().sendFeedback(Component.literal("Updated MCwiz review status"));
                                         return 1;
                                     })
-                                    .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                                    .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                             .executes(context -> {
                                                 CollaborationClient.sendReview(
                                                         StringArgumentType.getString(context, "status"),
@@ -112,7 +124,7 @@ public final class CollaborationCommandHandler {
                                                     })))))
                     .then(ClientCommandManager.literal("review-label")
                             .then(ClientCommandManager.argument("labelId", StringArgumentType.word())
-                                    .then(ClientCommandManager.argument("status", StringArgumentType.word())
+                                    .then(ClientCommandManager.argument("status", StringArgumentType.word()).suggests(REVIEW_STATUSES)
                                             .executes(context -> {
                                                 CollaborationClient.reviewLabel(
                                                         StringArgumentType.getString(context, "labelId"),
@@ -123,7 +135,7 @@ public final class CollaborationCommandHandler {
                                                 context.getSource().sendFeedback(Component.literal("Queued MCwiz review update"));
                                                 return 1;
                                             })
-                                            .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                                            .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                                     .executes(context -> {
                                                         CollaborationClient.reviewLabel(
                                                                 StringArgumentType.getString(context, "labelId"),
@@ -166,7 +178,7 @@ public final class CollaborationCommandHandler {
                                 return 1;
                             }))
                     .then(ClientCommandManager.literal("export")
-                            .then(ClientCommandManager.argument("category", StringArgumentType.word())
+                            .then(ClientCommandManager.argument("category", StringArgumentType.word()).suggests(CATEGORIES)
                                     .executes(context -> {
                                         CollaborationClient.sendServerExport(
                                                 StringArgumentType.getString(context, "category"),

@@ -10,6 +10,8 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public final class LabelWorkflow {
@@ -37,6 +39,15 @@ public final class LabelWorkflow {
     private static CategoryAction pendingCategoryAction;
     private static String lastGeneratedBaseId = "";
     private static int lastGeneratedSuffix = 1;
+
+    /** Category ids in menu order, for command suggestions. */
+    public static List<String> categoryIds() {
+        List<String> ids = new ArrayList<>(CATEGORIES.length);
+        for (Category category : CATEGORIES) {
+            ids.add(category.id());
+        }
+        return ids;
+    }
 
     public static void handleMasterKey(Minecraft client) {
         if (client.player == null) return;
