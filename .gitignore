@@ -22,8 +22,8 @@ labeling-mod/run/
 *.mca
 *.mcrmaskregion
 
-# Built training datasets
-bev_pairs*/
+# Built training datasets (root only: models/bev_pairs_* metadata is tracked)
+/bev_pairs*/
 
 # World dump that currently sits inside the Python package tree
 data-pipeline/src/mcwiz_data/detection/PreGenMC-*/
