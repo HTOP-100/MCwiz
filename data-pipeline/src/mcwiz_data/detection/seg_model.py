@@ -107,9 +107,14 @@ def dice_loss(
         target = target * loss_mask
     dims = tuple(range(1, probs.ndim))
     intersection = (probs * target).sum(dim=dims)
-    union = probs.sum(dim=dims) + target.sum(dim=dims)
+    target_sum = target.sum(dim=dims)
+    union = probs.sum(dim=dims) + target_sum
     dice = (2 * intersection + eps) / (union + eps)
-    return 1 - dice.mean()
+    # A sample without positives scores a Dice of about 0 whatever the model predicts: it adds a
+    # constant 1 to the loss and no gradient. Such samples count as 0 instead. The divisor stays the
+    # batch size, so the weight of this term against BCE is what it was before.
+    has_positive = (target_sum > 0).to(dice.dtype)
+    return ((1 - dice) * has_positive).sum() / dice.numel()
 
 
 def segmentation_loss(

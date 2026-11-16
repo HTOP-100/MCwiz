@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Iterable, Literal
 
 import numpy as np
 import torch
@@ -27,6 +27,11 @@ class PairedBEVDataset(Dataset):
     - combined: positive if either weak or label mask is positive.
     If a reviewed dataset includes hard_negative_mask, those columns remain negative
     in all target modes and loss_mask controls which columns contribute to loss.
+
+    `min_proposal_voxels` drops small proposals from the labels: columns whose
+    proposal has fewer voxels are neither positive nor negative, they get no
+    loss. It needs the `proposal_voxels` arrays written by
+    `build-proposal-bev-pairs`.
     """
 
     def __init__(
@@ -34,10 +39,12 @@ class PairedBEVDataset(Dataset):
         data_dir: str | Path,
         target_mode: TargetMode = "combined",
         feature_mode: FeatureMode = TARGET_FEATURE_MODE,
+        min_proposal_voxels: int = 0,
     ):
         self.data_dir = Path(data_dir)
         self.target_mode = target_mode
         self.feature_mode = validate_feature_mode(feature_mode)
+        self.min_proposal_voxels = int(min_proposal_voxels)
 
         manifest_path = self.data_dir / "manifest.json"
         if not manifest_path.exists():
@@ -50,6 +57,12 @@ class PairedBEVDataset(Dataset):
         self.config = json.loads(config_path.read_text()) if config_path.exists() else {}
         self.source_feature_names = self.config.get("feature_names", PAIRED_FEATURE_NAMES)
         self.feature_names = self._feature_names_for_training()
+        self.has_proposal_voxels = bool(self.config.get("proposal_voxels"))
+        if self.min_proposal_voxels > 0 and not self.has_proposal_voxels:
+            raise ValueError(
+                f"min_proposal_voxels needs per-column proposal sizes, but {self.data_dir} has none. "
+                "Rebuild it with build-proposal-bev-pairs."
+            )
 
     def __len__(self) -> int:
         return len(self.manifest)
@@ -58,17 +71,26 @@ class PairedBEVDataset(Dataset):
         entry = self.manifest[idx]
         data = np.load(self.data_dir / entry["file"])
         features = self._select_features(data["features"].astype(np.float32, copy=False))
-        mask = self._select_mask(data).astype(np.float32, copy=False)
+        mask = self._select_mask(data).astype(np.float32)
         if "loss_mask" in data:
-            loss_mask = data["loss_mask"].astype(np.float32, copy=False)
+            loss_mask = data["loss_mask"].astype(np.float32)
         else:
             loss_mask = np.ones(mask.shape, dtype=np.float32)
-        return {
-            "features": torch.from_numpy(features).float(),
-            "mask": torch.from_numpy(mask[None, :, :]).float(),
-            "loss_mask": torch.from_numpy(loss_mask[None, :, :]).float(),
+        item = {
             "file": entry["file"],
         }
+        if self.has_proposal_voxels:
+            proposal_voxels = data["proposal_voxels"].astype(np.int64)
+            if self.min_proposal_voxels > 0:
+                small = (proposal_voxels > 0) & (proposal_voxels < self.min_proposal_voxels)
+                mask[small] = 0.0
+                loss_mask[small] = 0.0
+            # Always the unfiltered sizes, so an evaluation can still see the small proposals.
+            item["proposal_voxels"] = torch.from_numpy(proposal_voxels[None, :, :])
+        item["features"] = torch.from_numpy(features).float()
+        item["mask"] = torch.from_numpy(mask[None, :, :]).float()
+        item["loss_mask"] = torch.from_numpy(loss_mask[None, :, :]).float()
+        return item
 
     def _select_mask(self, data) -> np.ndarray:
         weak = data["weak_mask"].astype(bool)
@@ -127,12 +149,16 @@ def train_bev_pairs(
     device: str = "auto",
     split_by: SplitBy = "sample",
     norm: str = NORM_GROUP,
+    min_proposal_voxels: int = 0,
+    val_regions: Iterable[str] | None = None,
 ) -> dict:
     """Train BEV U-Net from clean-vs-target paired BEV samples.
 
     `split_by="region"` holds out whole Anvil regions for validation. Tiles of
     one build land in the same split, so the validation score is not inflated
-    by neighbouring tiles of a build the model already saw.
+    by neighbouring tiles of a build the model already saw. Pass `val_regions`
+    to hold out the same regions as an earlier model, which keeps scores
+    comparable and keeps a hand-reviewed region out of training.
     """
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -142,9 +168,21 @@ def train_bev_pairs(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     feature_mode = validate_feature_mode(feature_mode)
-    dataset = PairedBEVDataset(data_dir, target_mode=target_mode, feature_mode=feature_mode)
-    val_regions: list[str] = []
-    if split_by == "region":
+    dataset = PairedBEVDataset(
+        data_dir,
+        target_mode=target_mode,
+        feature_mode=feature_mode,
+        min_proposal_voxels=min_proposal_voxels,
+    )
+    requested_val_regions = list(val_regions) if val_regions is not None else None
+    val_regions = []
+    if requested_val_regions is not None and split_by != "region":
+        raise ValueError("val_regions needs split_by='region'")
+    if split_by == "region" and requested_val_regions is not None:
+        train_indices, val_indices, val_regions = _split_indices_by_named_regions(
+            dataset.manifest, requested_val_regions
+        )
+    elif split_by == "region":
         train_indices, val_indices, val_regions = _split_indices_by_region(
             dataset.manifest, val_ratio=val_ratio, seed=seed
         )
@@ -247,6 +285,7 @@ def train_bev_pairs(
         "split_by": split_by,
         "val_regions": val_regions,
         "pos_weight": pos_weight,
+        "min_proposal_voxels": int(min_proposal_voxels),
         "train_samples": len(train_indices),
         "val_samples": len(val_indices),
         "best_epoch": best_epoch,
@@ -400,3 +439,38 @@ def _split_indices_by_region(
     held_out = set(val_regions)
     train_indices = [index for region in region_names if region not in held_out for index in by_region[region]]
     return sorted(train_indices), sorted(val_indices), sorted(val_regions)
+
+
+def _split_indices_by_named_regions(
+    manifest: list[dict],
+    val_regions: Iterable[str],
+) -> tuple[list[int], list[int], list[str]]:
+    """Hold out exactly the named regions; every other region trains."""
+    wanted = {normalize_region_name(str(region)) for region in val_regions}
+    train_indices: list[int] = []
+    val_indices: list[int] = []
+    used: set[str] = set()
+    for index, entry in enumerate(manifest):
+        region = entry.get("region")
+        if not region:
+            raise ValueError("split_by='region' requires a 'region' field on every manifest entry")
+        if normalize_region_name(str(region)) in wanted:
+            val_indices.append(index)
+            used.add(str(region))
+        else:
+            train_indices.append(index)
+    if not val_indices:
+        raise ValueError("None of the requested validation regions has samples in this dataset")
+    if not train_indices:
+        raise ValueError("The requested validation regions cover every sample; nothing is left to train on")
+    return train_indices, val_indices, sorted(used)
+
+
+def normalize_region_name(region: str) -> str:
+    """`r.-3.-4`, `r.-3.-4.mca` and `-3,-4` all name the same region."""
+    text = region.strip()
+    if text.endswith(".mca"):
+        text = text[:-4]
+    if text.startswith("r."):
+        text = text[2:]
+    return "r." + text.replace(",", ".")

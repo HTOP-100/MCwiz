@@ -220,6 +220,12 @@ def train_bev_detector(
 @click.option("--norm", type=click.Choice(["group", "batch"]), default="group",
               help="Normalization layers. batch reproduces models trained before November 2026, "
                    "but its held-out scores are unstable on BEV tiles")
+@click.option("--min-proposal-voxels", default=0,
+              help="Ignore proposals with fewer voxels: their columns get no loss instead of a positive label. "
+                   "Needs a dataset from build-proposal-bev-pairs")
+@click.option("--val-regions-from", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Hold out the val_regions of this model config.json (or a JSON list of region names) "
+                   "instead of drawing them from --seed. Implies --split-by region")
 def train_bev_pairs(
     data_dir: Path,
     output_dir: Path,
@@ -234,11 +240,25 @@ def train_bev_pairs(
     seed: int,
     split_by: str,
     norm: str,
+    min_proposal_voxels: int,
+    val_regions_from: Path | None,
 ):
     """Train BEV U-Net from paired clean-vs-target samples."""
+    import json
+
     from mcwiz_data.detection.train_bev_pairs import train_bev_pairs as _train
 
+    val_regions = None
+    if val_regions_from is not None:
+        loaded = json.loads(val_regions_from.read_text())
+        val_regions = loaded.get("val_regions") if isinstance(loaded, dict) else loaded
+        if not val_regions:
+            raise click.UsageError(f"{val_regions_from} lists no validation regions")
+        split_by = "region"
+
     result = _train(
+        min_proposal_voxels=min_proposal_voxels,
+        val_regions=val_regions,
         data_dir=data_dir,
         output_dir=output_dir,
         target_mode=target_mode,
@@ -279,12 +299,16 @@ def train_bev_pairs(
               help="A background tile counts as a false alarm from this many predicted columns")
 @click.option("--output", "-o", type=click.Path(path_type=Path), default=None,
               help="Where to write the JSON report (defaults to model_dir/eval.json)")
+@click.option("--min-proposal-voxels", default=None, type=int,
+              help="Score against labels without proposals smaller than this. "
+                   "Defaults to the limit the model was trained with")
 def eval_bev_pairs(
     data_dir: Path,
     model_dir: Path,
     regions: tuple[str, ...],
     min_blob_columns: int,
     output: Path | None,
+    min_proposal_voxels: int | None,
 ):
     """Report column-level metrics of a BEV model on held-out regions."""
     from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs
@@ -295,9 +319,12 @@ def eval_bev_pairs(
         regions=regions or None,
         min_blob_columns=min_blob_columns,
         output_path=output,
+        min_proposal_voxels=min_proposal_voxels,
     )
     scope = "held-out regions" if result["held_out"] else "regions (NOT all held out)"
     click.echo(f"Evaluated {result['samples']} samples from {len(result['regions']) or 'all'} {scope}")
+    if result["min_proposal_voxels"]:
+        click.echo(f"Proposals under {result['min_proposal_voxels']} voxels are not labelled")
     click.echo(f"Labelled columns: {result['positive_columns']} positive, {result['negative_columns']} negative")
     for name, values in result["metrics"].items():
         click.echo(
@@ -313,6 +340,21 @@ def eval_bev_pairs(
         f"Background tiles with a false blob of >= {result['min_blob_columns']} columns: "
         f"{result['background_tiles_with_false_blob']} of {result['background_tiles']}"
     )
+    if result["by_tile_positive_columns"]:
+        click.echo("By labelled positive columns in the tile (threshold 0.5):")
+        for row in result["by_tile_positive_columns"]:
+            upper = row["max_columns"] if row["max_columns"] is not None else "+"
+            click.echo(
+                f"  {row['min_columns']:>5}..{upper:<5} {row['tiles']:>6} tiles  precision={row['precision']:.2f} "
+                f"recall={row['recall']:.2f} iou={row['iou']:.2f}"
+            )
+    if result["recall_by_proposal_voxels"]:
+        click.echo("Columns predicted positive, by size of the proposal that covers them (all proposals):")
+        for row in result["recall_by_proposal_voxels"]:
+            upper = row["max_voxels"] if row["max_voxels"] is not None else "+"
+            click.echo(
+                f"  {row['min_voxels']:>5}..{upper:<5} voxels  {row['columns']:>9} columns  recall={row['recall']:.2f}"
+            )
     click.echo(f"Report: {result['output_path']}")
 
 

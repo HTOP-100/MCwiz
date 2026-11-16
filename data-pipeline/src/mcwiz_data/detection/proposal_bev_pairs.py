@@ -100,7 +100,32 @@ def rasterize_region_proposal_columns(
     include_landscape: bool = False,
     min_proposal_voxels: int = 0,
 ) -> tuple[np.ndarray, dict]:
-    """Positive column masks of one region, one `(512, 512)` plane per Y window.
+    """Positive column masks of one region, one `(512, 512)` plane per Y window."""
+    sizes, stats = rasterize_region_proposal_sizes(
+        proposals_dir,
+        region,
+        y_starts,
+        tile_y,
+        include_landscape=include_landscape,
+        min_proposal_voxels=min_proposal_voxels,
+    )
+    return sizes > 0, stats
+
+
+def rasterize_region_proposal_sizes(
+    proposals_dir: str | Path,
+    region: tuple[int, int],
+    y_starts: list[int],
+    tile_y: int,
+    include_landscape: bool = False,
+    min_proposal_voxels: int = 0,
+) -> tuple[np.ndarray, dict]:
+    """Per-column proposal size of one region, one `(512, 512)` plane per Y window.
+
+    Each column holds the voxel count of the largest proposal that covers it in
+    that window, and 0 where no proposal does. The count is the size of the
+    whole proposal, not of the part inside the window or the region, so a small
+    piece of a large build keeps the size of the build.
 
     A stitched proposal is stored only in the file of the region that owns it,
     so the 8 neighbouring files are read too and clipped to this region.
@@ -108,7 +133,7 @@ def rasterize_region_proposal_columns(
     proposals_dir = Path(proposals_dir)
     region_x0 = region[0] * REGION_SIZE
     region_z0 = region[1] * REGION_SIZE
-    columns = np.zeros((len(y_starts), REGION_SIZE, REGION_SIZE), dtype=bool)
+    sizes = np.zeros((len(y_starts), REGION_SIZE, REGION_SIZE), dtype=np.uint32)
     stats = {"proposals": 0, "proposal_voxels": 0, "skipped_landscape": 0, "skipped_small": 0}
 
     for dx in (-1, 0, 1):
@@ -134,11 +159,16 @@ def rasterize_region_proposal_columns(
                 if layer == LANDSCAPE_LAYER and not include_landscape:
                     stats["skipped_landscape"] += 1
                     continue
-                if int(entry.get("included_blocks", min_proposal_voxels)) < min_proposal_voxels:
+                declared = entry.get("included_blocks")
+                if declared is not None and int(declared) < min_proposal_voxels:
                     stats["skipped_small"] += 1
                     continue
 
                 mask = decode_mask_bits_fast(str(entry["mask_bits_base64"]), (width, height, length))
+                voxels = int(declared) if declared is not None else int(mask.sum())
+                if voxels < min_proposal_voxels:
+                    stats["skipped_small"] += 1
+                    continue
                 clipped = mask[x0 - ox:x1 - ox, :, z0 - oz:z1 - oz]
                 touched = False
                 for window_index, y_start in enumerate(y_starts):
@@ -149,16 +179,17 @@ def rasterize_region_proposal_columns(
                     window_columns = clipped[:, y0 - oy:y1 - oy, :].any(axis=1)
                     if not window_columns.any():
                         continue
-                    columns[
+                    plane = sizes[
                         window_index,
                         x0 - region_x0:x1 - region_x0,
                         z0 - region_z0:z1 - region_z0,
-                    ] |= window_columns
+                    ]
+                    np.maximum(plane, np.where(window_columns, max(voxels, 1), 0).astype(np.uint32), out=plane)
                     touched = True
                 if touched:
                     stats["proposals"] += 1
                     stats["proposal_voxels"] += int(clipped.sum())
-    return columns, stats
+    return sizes, stats
 
 
 def build_proposal_bev_pair_dataset(
@@ -250,7 +281,7 @@ def build_proposal_bev_pair_dataset(
         world_x0 = region[0] * REGION_SIZE
         world_z0 = region[1] * REGION_SIZE
 
-        positive_columns, proposal_stats = rasterize_region_proposal_columns(
+        proposal_sizes, proposal_stats = rasterize_region_proposal_sizes(
             proposals_dir,
             region,
             y_starts,
@@ -258,6 +289,7 @@ def build_proposal_bev_pair_dataset(
             include_landscape=include_landscape,
             min_proposal_voxels=min_proposal_voxels,
         )
+        positive_columns = proposal_sizes > 0
         for key in ("proposals", "skipped_landscape", "skipped_small"):
             totals[key] += proposal_stats[key]
 
@@ -356,6 +388,9 @@ def build_proposal_bev_pair_dataset(
                     hard_negative_mask=np.zeros(positive.shape, dtype=np.uint8),
                     loss_mask=loss_mask.astype(np.uint8),
                     category_mask=np.zeros(positive.shape, dtype=np.int16),
+                    # Size of the proposal behind each positive column, so a minimum
+                    # proposal size can be applied at training time without a rebuild.
+                    proposal_voxels=proposal_sizes[window_index, xs, zs],
                 )
                 positive_count = int(positive.sum())
                 unchanged_positive = int((positive & ~changed).sum())
@@ -407,6 +442,7 @@ def build_proposal_bev_pair_dataset(
         "clean_world_dir": str(clean_world_dir),
         "target_world_dir": str(target_world_dir),
         "loss_mask": True,
+        "proposal_voxels": True,
         "min_positive_columns": min_positive_columns,
         "negative_ratio": negative_ratio,
         "min_background_per_region": min_background_per_region,

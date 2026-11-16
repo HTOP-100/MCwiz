@@ -10,7 +10,7 @@ import torch
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
 from mcwiz_data.detection.bev_scanner import BEVWorldScanner
-from mcwiz_data.detection.seg_model import BEVUNet
+from mcwiz_data.detection.seg_model import BEVUNet, dice_loss
 from mcwiz_data.detection.diff_proposals import DiffProposal, decode_mask_bits, encode_mask_bits
 from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs, normalize_region_name
 from mcwiz_data.detection.proposal_bev_pairs import (
@@ -18,8 +18,14 @@ from mcwiz_data.detection.proposal_bev_pairs import (
     decode_mask_bits_fast,
     list_proposal_regions,
     rasterize_region_proposal_columns,
+    rasterize_region_proposal_sizes,
 )
-from mcwiz_data.detection.train_bev_pairs import _split_indices_by_region, train_bev_pairs
+from mcwiz_data.detection.train_bev_pairs import (
+    PairedBEVDataset,
+    _split_indices_by_named_regions,
+    _split_indices_by_region,
+    train_bev_pairs,
+)
 from mcwiz_data.io.unified import BlockState
 
 
@@ -177,12 +183,17 @@ def test_build_proposal_bev_pair_dataset_labels_positive_negative_and_ignored(tm
     assert positive["loss_mask"][12, 12] == 0
     assert positive["loss_mask"].sum() == 255
     assert positive["hard_negative_mask"].sum() == 0
+    # Every positive column carries the size of its proposal: 4 x 2 x 4 voxels.
+    assert (positive["proposal_voxels"][3:7, 3:7] == 32).all()
+    assert np.array_equal(positive["proposal_voxels"] > 0, positive["label_mask"].astype(bool))
 
     background = np.load(output_dir / by_kind["background"]["file"])
     assert background["label_mask"].sum() == 0
     assert background["loss_mask"].all()
+    assert background["proposal_voxels"].sum() == 0
 
     config = json.loads((output_dir / "config.json").read_text())
+    assert config["proposal_voxels"] is True
     assert config["source"] == "weak_proposal_pairs"
     assert config["in_channels"] == len(BEV_FEATURE_NAMES)
     assert config["regions"] == ["r.0.0"]
@@ -308,3 +319,186 @@ def test_normalize_region_name_accepts_all_spellings():
     assert normalize_region_name("r.-3.-4.mca") == "r.-3.-4"
     assert normalize_region_name("r.-3.-4") == "r.-3.-4"
     assert normalize_region_name("-3,-4") == "r.-3.-4"
+
+
+def test_rasterize_region_proposal_sizes_uses_whole_proposal_and_largest_wins(tmp_path):
+    proposals_dir = tmp_path / "proposals"
+    write_proposals(proposals_dir, (0, 0), [
+        make_proposal("big", (10, 5, 10), np.ones((3, 1, 3), dtype=bool)),      # 9 voxels
+        make_proposal("speck", (12, 5, 12), np.ones((1, 1, 1), dtype=bool)),    # 1 voxel, under "big"
+        make_proposal("pole", (30, 5, 30), np.ones((1, 2, 1), dtype=bool)),     # 2 voxels
+    ])
+    # 4 voxels, owned by the western neighbour, 2 of them inside region (0, 0).
+    write_proposals(proposals_dir, (-1, 0), [
+        make_proposal("crossing", (-2, 5, 100), np.ones((4, 1, 1), dtype=bool)),
+    ])
+
+    sizes, stats = rasterize_region_proposal_sizes(proposals_dir, (0, 0), [0], tile_y=64)
+
+    assert sizes.shape == (1, 512, 512)
+    assert (sizes[0, 10:13, 10:13] == 9).all()
+    assert sizes[0, 30, 30] == 2
+    # The part inside this region is 2 voxels, but the proposal is 4.
+    assert sizes[0, 0, 100] == 4 and sizes[0, 1, 100] == 4
+    assert int((sizes > 0).sum()) == 9 + 1 + 2
+    assert stats["proposals"] == 4
+
+    limited, stats = rasterize_region_proposal_sizes(proposals_dir, (0, 0), [0], tile_y=64, min_proposal_voxels=3)
+    assert limited[0, 30, 30] == 0
+    assert (limited[0, 10:13, 10:13] == 9).all()
+    assert limited[0, 0, 100] == 4
+    assert stats["skipped_small"] == 2
+
+    columns, _ = rasterize_region_proposal_columns(proposals_dir, (0, 0), [0], tile_y=64)
+    assert np.array_equal(columns, sizes > 0)
+
+
+def write_sized_dataset(data_dir, with_sizes=True):
+    """Four 16 x 16 tiles in two regions: a 16-column build of 100 voxels and a 1-column speck of 5."""
+    data_dir.mkdir()
+    manifest = []
+    for i in range(4):
+        features = np.zeros((len(BEV_FEATURE_NAMES), 16, 16), dtype=np.float32)
+        features[0, 4:8, 4:8] = 1.0
+        label = np.zeros((16, 16), dtype=np.uint8)
+        label[4:8, 4:8] = 1
+        label[1, 1] = 1
+        sizes = np.zeros((16, 16), dtype=np.uint32)
+        sizes[4:8, 4:8] = 100
+        sizes[1, 1] = 5
+        arrays = dict(
+            features=features,
+            weak_mask=label,
+            label_mask=label,
+            hard_negative_mask=np.zeros((16, 16), dtype=np.uint8),
+            loss_mask=np.ones((16, 16), dtype=np.uint8),
+            category_mask=np.zeros((16, 16), dtype=np.int16),
+        )
+        if with_sizes:
+            arrays["proposal_voxels"] = sizes
+        fname = f"proposal_{i:06d}.npz"
+        np.savez_compressed(data_dir / fname, **arrays)
+        manifest.append({"file": fname, "region": f"r.{i % 2}.0.mca"})
+    (data_dir / "manifest.json").write_text(json.dumps(manifest))
+    config = {
+        "feature_names": list(BEV_FEATURE_NAMES),
+        "in_channels": len(BEV_FEATURE_NAMES),
+        "tile_shape": [16, 16, 16],
+    }
+    if with_sizes:
+        config["proposal_voxels"] = True
+    (data_dir / "config.json").write_text(json.dumps(config))
+
+
+def test_paired_dataset_min_proposal_voxels_ignores_small_proposals(tmp_path):
+    data_dir = tmp_path / "dataset"
+    write_sized_dataset(data_dir)
+
+    unfiltered = PairedBEVDataset(data_dir, target_mode="label")[0]
+    assert unfiltered["mask"].sum() == 17
+    assert unfiltered["loss_mask"].sum() == 256
+
+    filtered = PairedBEVDataset(data_dir, target_mode="label", min_proposal_voxels=10)[0]
+    assert filtered["mask"].sum() == 16
+    assert filtered["mask"][0, 1, 1] == 0
+    # Ignored, not negative: the speck column gets no loss at all.
+    assert filtered["loss_mask"][0, 1, 1] == 0
+    assert filtered["loss_mask"].sum() == 255
+    # The sizes stay unfiltered so an evaluation can still report the small proposals.
+    assert filtered["proposal_voxels"][0, 1, 1] == 5
+    assert filtered["proposal_voxels"][0, 4, 4] == 100
+
+    no_sizes = tmp_path / "old_dataset"
+    write_sized_dataset(no_sizes, with_sizes=False)
+    assert "proposal_voxels" not in PairedBEVDataset(no_sizes, target_mode="label")[0]
+    with pytest.raises(ValueError, match="proposal sizes"):
+        PairedBEVDataset(no_sizes, target_mode="label", min_proposal_voxels=10)
+
+
+def test_dice_loss_counts_samples_without_positives_as_zero():
+    logits = torch.zeros(2, 1, 4, 4, requires_grad=True)   # probability 0.5 everywhere
+    target = torch.zeros(2, 1, 4, 4)
+    target[0, 0, 0, :] = 1.0                                # sample 0: 4 positives, sample 1: none
+
+    # Sample 0: intersection 2, sums 8 + 4 -> Dice 1/3. Sample 1 adds 0, the divisor stays 2.
+    assert dice_loss(logits, target).item() == pytest.approx((1 - 1 / 3) / 2, abs=1e-5)
+
+    empty = dice_loss(logits, torch.zeros(2, 1, 4, 4))
+    assert empty.item() == 0.0
+    empty.backward()                                        # still part of the graph
+
+    # A loss mask that hides every positive makes the sample empty as well.
+    hidden = torch.ones(2, 1, 4, 4)
+    hidden[0, 0, 0, :] = 0.0
+    assert dice_loss(logits, target, loss_mask=hidden).item() == 0.0
+
+
+def test_split_indices_by_named_regions_holds_out_exactly_those_regions():
+    manifest = (
+        [{"region": "r.0.0.mca"}] * 2
+        + [{"region": "r.1.0.mca"}] * 2
+        + [{"region": "r.-2.3.mca"}] * 1
+    )
+
+    train, val, val_regions = _split_indices_by_named_regions(manifest, ["r.1.0", "-2,3", "r.9.9.mca"])
+
+    assert train == [0, 1]
+    assert val == [2, 3, 4]
+    # Regions without samples are not reported as held out.
+    assert val_regions == ["r.-2.3.mca", "r.1.0.mca"]
+
+    with pytest.raises(ValueError, match="None of the requested"):
+        _split_indices_by_named_regions(manifest, ["r.9.9"])
+    with pytest.raises(ValueError, match="nothing is left"):
+        _split_indices_by_named_regions(manifest, ["r.0.0", "r.1.0", "r.-2.3"])
+
+
+def test_train_and_eval_with_min_proposal_voxels_and_named_val_regions(tmp_path):
+    data_dir = tmp_path / "dataset"
+    write_sized_dataset(data_dir)
+    output_dir = tmp_path / "model"
+
+    result = train_bev_pairs(
+        data_dir=data_dir,
+        output_dir=output_dir,
+        target_mode="label",
+        base_channels=2,
+        epochs=1,
+        batch_size=2,
+        pos_weight=1.0,
+        split_by="region",
+        device="cpu",
+        min_proposal_voxels=10,
+        val_regions=["r.1.0"],
+    )
+
+    config = json.loads((output_dir / "config.json").read_text())
+    assert config["min_proposal_voxels"] == 10
+    assert config["val_regions"] == ["r.1.0.mca"]
+    assert result["val_samples"] == 2 and result["train_samples"] == 2
+
+    report = evaluate_bev_pairs(data_dir, output_dir, device="cpu")
+    assert report["min_proposal_voxels"] == 10
+    assert report["held_out"] is True
+    # The speck is ignored: 16 positives and 239 negatives per tile.
+    assert report["positive_columns"] == 2 * 16
+    assert report["negative_columns"] == 2 * 239
+    assert report["unlabeled_columns"] == 2
+    assert [(row["min_columns"], row["max_columns"], row["tiles"]) for row in report["by_tile_positive_columns"]] == [
+        (16, 63, 2),
+    ]
+    # Recall by size still lists the speck, although it is below the limit.
+    assert [(row["min_voxels"], row["max_voxels"], row["columns"]) for row in report["recall_by_proposal_voxels"]] == [
+        (1, 15, 2),
+        (64, 127, 2 * 16),
+    ]
+    assert all(0.0 <= row["recall"] <= 1.0 for row in report["recall_by_proposal_voxels"])
+
+    # Scoring against the unfiltered labels is an explicit choice.
+    unfiltered = evaluate_bev_pairs(data_dir, output_dir, device="cpu", min_proposal_voxels=0)
+    assert unfiltered["positive_columns"] == 2 * 17
+    assert [(row["min_columns"], row["tiles"]) for row in unfiltered["by_tile_positive_columns"]] == [(16, 2)]
+
+    with pytest.raises(ValueError, match="split_by='region'"):
+        train_bev_pairs(data_dir=data_dir, output_dir=tmp_path / "bad", epochs=1, device="cpu",
+                        val_regions=["r.1.0"])
