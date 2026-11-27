@@ -1,0 +1,2435 @@
+{
+  "rates": {
+    "tp": 1176889,
+    "fp": 208653,
+    "fn": 117646,
+    "precision": 0.8494069468843239,
+    "recall": 0.9091210357387015,
+    "iou": 0.7829286822406778
+  },
+  "by_y_window": [
+    {
+      "y_min": -64,
+      "tp": 26248,
+      "fp": 13516,
+      "fn": 7088,
+      "precision": 0.6600945578915602,
+      "recall": 0.7873770098392129,
+      "iou": 0.5602322206095791,
+      "positive_columns": 33336,
+      "small_proposal_columns": 8508,
+      "quiet_proposal_columns": 66,
+      "unchanged_columns": 19671321,
+      "noise_only_columns": 1704864,
+      "significant_unlabelled_columns": 8990609
+    },
+    {
+      "y_min": 0,
+      "tp": 218623,
+      "fp": 74320,
+      "fn": 61632,
+      "precision": 0.7462987680197172,
+      "recall": 0.7800859931134145,
+      "iou": 0.6165775928928999,
+      "positive_columns": 280255,
+      "small_proposal_columns": 18395,
+      "quiet_proposal_columns": 10462,
+      "unchanged_columns": 17530655,
+      "noise_only_columns": 4012092,
+      "significant_unlabelled_columns": 8556845
+    },
+    {
+      "y_min": 64,
+      "tp": 753836,
+      "fp": 112529,
+      "fn": 47658,
+      "precision": 0.8701136357078136,
+      "recall": 0.9405385442685784,
+      "iou": 0.824745110352803,
+      "positive_columns": 801494,
+      "small_proposal_columns": 20505,
+      "quiet_proposal_columns": 1274,
+      "unchanged_columns": 21423176,
+      "noise_only_columns": 4172016,
+      "significant_unlabelled_columns": 3990239
+    },
+    {
+      "y_min": 128,
+      "tp": 94701,
+      "fp": 8277,
+      "fn": 1048,
+      "precision": 0.9196236089261784,
+      "recall": 0.9890547159761459,
+      "iou": 0.9103589487243574,
+      "positive_columns": 95749,
+      "small_proposal_columns": 456,
+      "quiet_proposal_columns": 248,
+      "unchanged_columns": 30081387,
+      "noise_only_columns": 142819,
+      "significant_unlabelled_columns": 88045
+    },
+    {
+      "y_min": 192,
+      "tp": 40953,
+      "fp": 11,
+      "fn": 196,
+      "precision": 0.9997314715359829,
+      "recall": 0.9952368222800068,
+      "iou": 0.9949708454810495,
+      "positive_columns": 41149,
+      "small_proposal_columns": 67,
+      "quiet_proposal_columns": 9,
+      "unchanged_columns": 30367396,
+      "noise_only_columns": 1,
+      "significant_unlabelled_columns": 82
+    },
+    {
+      "y_min": 256,
+      "tp": 42528,
+      "fp": 0,
+      "fn": 24,
+      "precision": 1.0,
+      "recall": 0.9994359842075579,
+      "iou": 0.9994359842075579,
+      "positive_columns": 42552,
+      "small_proposal_columns": 0,
+      "quiet_proposal_columns": 0,
+      "unchanged_columns": 30365930,
+      "noise_only_columns": 0,
+      "significant_unlabelled_columns": 222
+    }
+  ],
+  "columns": {
+    "positive": {
+      "columns": 1294535,
+      "predicted": 1176889,
+      "predicted_ratio": 0.9091210357387015
+    },
+    "small_proposal": {
+      "columns": 47931,
+      "predicted": 21314,
+      "predicted_ratio": 0.4446808954538816
+    },
+    "quiet_proposal": {
+      "columns": 12059,
+      "predicted": 581,
+      "predicted_ratio": 0.04817978273488681
+    },
+    "unchanged": {
+      "columns": 149439865,
+      "predicted": 124124,
+      "predicted_ratio": 0.0008305949687521466
+    },
+    "noise_only": {
+      "columns": 10031792,
+      "predicted": 83948,
+      "predicted_ratio": 0.008368195831811505
+    },
+    "significant_unlabelled": {
+      "columns": 21626042,
+      "predicted": 247118,
+      "predicted_ratio": 0.011426871361851604
+    }
+  },
+  "predicted_columns": 1653974,
+  "recall_by_proposal_voxels": [
+    {
+      "min_voxels": 1,
+      "max_voxels": 15,
+      "columns": 8878,
+      "recall": 0.3790268078396035
+    },
+    {
+      "min_voxels": 16,
+      "max_voxels": 31,
+      "columns": 10076,
+      "recall": 0.4002580389043271
+    },
+    {
+      "min_voxels": 32,
+      "max_voxels": 63,
+      "columns": 13994,
+      "recall": 0.4447620408746606
+    },
+    {
+      "min_voxels": 64,
+      "max_voxels": 127,
+      "columns": 14983,
+      "recall": 0.5133818327437762
+    },
+    {
+      "min_voxels": 128,
+      "max_voxels": 255,
+      "columns": 16186,
+      "recall": 0.5257630050661065
+    },
+    {
+      "min_voxels": 256,
+      "max_voxels": 1023,
+      "columns": 48871,
+      "recall": 0.7940701029240245
+    },
+    {
+      "min_voxels": 1024,
+      "max_voxels": 4095,
+      "columns": 127712,
+      "recall": 0.8862988599348535
+    },
+    {
+      "min_voxels": 4096,
+      "max_voxels": null,
+      "columns": 1101766,
+      "recall": 0.9225016927369333
+    }
+  ],
+  "blobs": {
+    "blobs": 1100,
+    "columns": 1277974,
+    "false_blobs": 226,
+    "false_blob_columns": 10379,
+    "false_blobs_on_positive_columns": 3
+  },
+  "structures": {
+    "mineshaft": {
+      "negative_columns": 1343683,
+      "negative_predicted": 3010,
+      "negative_predicted_ratio": 0.002240111693010926,
+      "positive_columns": 9506,
+      "positive_predicted": 5879,
+      "positive_recall": 0.6184515043130654
+    },
+    "trial_chambers": {
+      "negative_columns": 304649,
+      "negative_predicted": 10637,
+      "negative_predicted_ratio": 0.034915591385496096,
+      "positive_columns": 1933,
+      "positive_predicted": 959,
+      "positive_recall": 0.496120020693223
+    },
+    "village": {
+      "negative_columns": 182574,
+      "negative_predicted": 9768,
+      "negative_predicted_ratio": 0.05350159387426468,
+      "positive_columns": 2372,
+      "positive_predicted": 2087,
+      "positive_recall": 0.8798482293423272
+    },
+    "ancient_city": {
+      "negative_columns": 73777,
+      "negative_predicted": 13,
+      "negative_predicted_ratio": 0.0001762066768776177,
+      "positive_columns": 938,
+      "positive_predicted": 0,
+      "positive_recall": 0.0
+    },
+    "monument": {
+      "negative_columns": 25168,
+      "negative_predicted": 1,
+      "negative_predicted_ratio": 3.9732994278448824e-05,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "stronghold": {
+      "negative_columns": 18932,
+      "negative_predicted": 116,
+      "negative_predicted_ratio": 0.006127192055778576,
+      "positive_columns": 255,
+      "positive_predicted": 31,
+      "positive_recall": 0.12156862745098039
+    },
+    "ocean_ruin": {
+      "negative_columns": 12706,
+      "negative_predicted": 262,
+      "negative_predicted_ratio": 0.020620179442782938,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "shipwreck": {
+      "negative_columns": 7687,
+      "negative_predicted": 145,
+      "negative_predicted_ratio": 0.018863015480681672,
+      "positive_columns": 239,
+      "positive_predicted": 129,
+      "positive_recall": 0.5397489539748954
+    },
+    "ruined_portal": {
+      "negative_columns": 4318,
+      "negative_predicted": 658,
+      "negative_predicted_ratio": 0.1523853635942566,
+      "positive_columns": 36,
+      "positive_predicted": 0,
+      "positive_recall": 0.0
+    },
+    "trail_ruins": {
+      "negative_columns": 4059,
+      "negative_predicted": 565,
+      "negative_predicted_ratio": 0.1391968465139197,
+      "positive_columns": 8,
+      "positive_predicted": 1,
+      "positive_recall": 0.125
+    },
+    "mansion": {
+      "negative_columns": 3916,
+      "negative_predicted": 3916,
+      "negative_predicted_ratio": 1.0,
+      "positive_columns": 133,
+      "positive_predicted": 133,
+      "positive_recall": 1.0
+    },
+    "pillager_outpost": {
+      "negative_columns": 3582,
+      "negative_predicted": 19,
+      "negative_predicted_ratio": 0.00530429927414852,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "igloo": {
+      "negative_columns": 521,
+      "negative_predicted": 219,
+      "negative_predicted_ratio": 0.42034548944337813,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "jungle_pyramid": {
+      "negative_columns": 156,
+      "negative_predicted": 0,
+      "negative_predicted_ratio": 0.0,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "swamp_hut": {
+      "negative_columns": 125,
+      "negative_predicted": 1,
+      "negative_predicted_ratio": 0.008,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    },
+    "buried_treasure": {
+      "negative_columns": 21,
+      "negative_predicted": 1,
+      "negative_predicted_ratio": 0.047619047619047616,
+      "positive_columns": 0,
+      "positive_predicted": 0,
+      "positive_recall": null
+    }
+  },
+  "metrics": {
+    "model@0.2": {
+      "tp": 1205303,
+      "fp": 353739,
+      "fn": 89232,
+      "precision": 0.7731048939027941,
+      "recall": 0.9310702298508731,
+      "iou": 0.7312516001587115
+    },
+    "model@0.3": {
+      "tp": 1195733,
+      "fp": 287212,
+      "fn": 98802,
+      "precision": 0.8063232284407041,
+      "recall": 0.9236776139694949,
+      "iou": 0.7559571789925948
+    },
+    "model@0.4": {
+      "tp": 1186763,
+      "fp": 243115,
+      "fn": 107772,
+      "precision": 0.8299750048605545,
+      "recall": 0.9167484849772312,
+      "iou": 0.7718030761226548
+    },
+    "model@0.5": {
+      "tp": 1176889,
+      "fp": 208653,
+      "fn": 117646,
+      "precision": 0.8494069468843239,
+      "recall": 0.9091210357387015,
+      "iou": 0.7829286822406778
+    },
+    "model@0.6": {
+      "tp": 1164918,
+      "fp": 177513,
+      "fn": 129617,
+      "precision": 0.867767505368991,
+      "recall": 0.8998736998227163,
+      "iou": 0.7913587056943795
+    },
+    "model@0.7": {
+      "tp": 1149794,
+      "fp": 146938,
+      "fn": 144741,
+      "precision": 0.8866859150541515,
+      "recall": 0.8881907403044337,
+      "iou": 0.7976521239038122
+    }
+  },
+  "by_threshold": {
+    "0.2": {
+      "rates": {
+        "tp": 1205303,
+        "fp": 353739,
+        "fn": 89232,
+        "precision": 0.7731048939027941,
+        "recall": 0.9310702298508731,
+        "iou": 0.7312516001587115
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 27118,
+          "fp": 38725,
+          "fn": 6218,
+          "precision": 0.4118585119147062,
+          "recall": 0.8134749220062395,
+          "iou": 0.3763200621695508,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 235947,
+          "fp": 147255,
+          "fn": 44308,
+          "precision": 0.6157248657366089,
+          "recall": 0.8419011257604682,
+          "iou": 0.5519098968445183,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 763517,
+          "fp": 157359,
+          "fn": 37977,
+          "precision": 0.8291203158731468,
+          "recall": 0.9526172373093248,
+          "iou": 0.7962815989520813,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 95127,
+          "fp": 10385,
+          "fn": 622,
+          "precision": 0.9015751762832663,
+          "recall": 0.993503848604163,
+          "iou": 0.8962914805811522,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 41042,
+          "fp": 12,
+          "fn": 107,
+          "precision": 0.9997077020509573,
+          "recall": 0.997399693795718,
+          "iou": 0.997108913777605,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42552,
+          "fp": 3,
+          "fn": 0,
+          "precision": 0.9999295029961227,
+          "recall": 1.0,
+          "iou": 0.9999295029961227,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1205303,
+          "predicted_ratio": 0.9310702298508731
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 25016,
+          "predicted_ratio": 0.5219169222423901
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 1257,
+          "predicted_ratio": 0.1042374989634298
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 222051,
+          "predicted_ratio": 0.0014858886549449172
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 130431,
+          "predicted_ratio": 0.013001764789381597
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 298073,
+          "predicted_ratio": 0.01378305840708161
+        }
+      },
+      "predicted_columns": 1882131,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.4475107006082451
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.4737991266375546
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.5170787480348721
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.6028832677033972
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.6440133448659335
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.8417875631765259
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.9232335254322225
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.940156076698682
+        }
+      ],
+      "blobs": {
+        "blobs": 1591,
+        "columns": 1449749,
+        "false_blobs": 541,
+        "false_blob_columns": 28247,
+        "false_blobs_on_positive_columns": 4
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 9984,
+          "negative_predicted_ratio": 0.007430323967781091,
+          "positive_columns": 9506,
+          "positive_predicted": 6545,
+          "positive_recall": 0.6885125184094256
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 23136,
+          "negative_predicted_ratio": 0.07594313455813083,
+          "positive_columns": 1933,
+          "positive_predicted": 1295,
+          "positive_recall": 0.6699430936368339
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 17340,
+          "negative_predicted_ratio": 0.09497518814289001,
+          "positive_columns": 2372,
+          "positive_predicted": 2175,
+          "positive_recall": 0.9169477234401349
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 290,
+          "negative_predicted_ratio": 0.003930764330346856,
+          "positive_columns": 938,
+          "positive_predicted": 5,
+          "positive_recall": 0.005330490405117271
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 15,
+          "negative_predicted_ratio": 0.0005959949141767323,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 1661,
+          "negative_predicted_ratio": 0.08773505176420875,
+          "positive_columns": 255,
+          "positive_predicted": 180,
+          "positive_recall": 0.7058823529411765
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 547,
+          "negative_predicted_ratio": 0.043050527309932314,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 392,
+          "negative_predicted_ratio": 0.050995186678808375,
+          "positive_columns": 239,
+          "positive_predicted": 191,
+          "positive_recall": 0.799163179916318
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 1030,
+          "negative_predicted_ratio": 0.23853635942566004,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 1191,
+          "negative_predicted_ratio": 0.2934220251293422,
+          "positive_columns": 8,
+          "positive_predicted": 8,
+          "positive_recall": 1.0
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3916,
+          "negative_predicted_ratio": 1.0,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 20,
+          "negative_predicted_ratio": 0.005583472920156337,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 242,
+          "negative_predicted_ratio": 0.46449136276391556,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 10,
+          "negative_predicted_ratio": 0.08,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    },
+    "0.3": {
+      "rates": {
+        "tp": 1195733,
+        "fp": 287212,
+        "fn": 98802,
+        "precision": 0.8063232284407041,
+        "recall": 0.9236776139694949,
+        "iou": 0.7559571789925948
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 26781,
+          "fp": 24599,
+          "fn": 6555,
+          "precision": 0.5212339431685481,
+          "recall": 0.8033657307415407,
+          "iou": 0.46225942867006126,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 230198,
+          "fp": 114723,
+          "fn": 50057,
+          "precision": 0.6673934031270928,
+          "recall": 0.8213876648052666,
+          "iou": 0.5828122072621766,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 760277,
+          "fp": 138447,
+          "fn": 41217,
+          "precision": 0.8459515935926937,
+          "recall": 0.9485747865860505,
+          "iou": 0.808856087775722,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 94937,
+          "fp": 9432,
+          "fn": 812,
+          "precision": 0.9096283379164312,
+          "recall": 0.9915194936761742,
+          "iou": 0.902605983970489,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 40988,
+          "fp": 11,
+          "fn": 161,
+          "precision": 0.9997317007731896,
+          "recall": 0.9960873897300055,
+          "iou": 0.995821185617104,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42552,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "iou": 1.0,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1195733,
+          "predicted_ratio": 0.9236776139694949
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 23753,
+          "predicted_ratio": 0.4955665435730529
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 924,
+          "predicted_ratio": 0.07662326892777178
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 177046,
+          "predicted_ratio": 0.0011847307276408475
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 109242,
+          "predicted_ratio": 0.01088957984774804
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 277058,
+          "predicted_ratio": 0.012811313323075947
+        }
+      },
+      "predicted_columns": 1783756,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.42554629421040774
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.4479952362048432
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.49099614120337287
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.5733164252819862
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.597368095885333
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.8277096846800761
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.9110107116011025
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.9341965535331459
+        }
+      ],
+      "blobs": {
+        "blobs": 1355,
+        "columns": 1375475,
+        "false_blobs": 393,
+        "false_blob_columns": 18845,
+        "false_blobs_on_positive_columns": 4
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 6446,
+          "negative_predicted_ratio": 0.004797262449550973,
+          "positive_columns": 9506,
+          "positive_predicted": 6288,
+          "positive_recall": 0.6614769619187881
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 15964,
+          "negative_predicted_ratio": 0.05240128803967845,
+          "positive_columns": 1933,
+          "positive_predicted": 1194,
+          "positive_recall": 0.6176927056389032
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 14118,
+          "negative_predicted_ratio": 0.07732754937723882,
+          "positive_columns": 2372,
+          "positive_predicted": 2144,
+          "positive_recall": 0.9038785834738617
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 115,
+          "negative_predicted_ratio": 0.0015587513723789256,
+          "positive_columns": 938,
+          "positive_predicted": 1,
+          "positive_recall": 0.0010660980810234541
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 4,
+          "negative_predicted_ratio": 0.0001589319771137953,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 917,
+          "negative_predicted_ratio": 0.04843650961335305,
+          "positive_columns": 255,
+          "positive_predicted": 114,
+          "positive_recall": 0.4470588235294118
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 415,
+          "negative_predicted_ratio": 0.032661734613568395,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 274,
+          "negative_predicted_ratio": 0.03564459477039157,
+          "positive_columns": 239,
+          "positive_predicted": 169,
+          "positive_recall": 0.7071129707112971
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 874,
+          "negative_predicted_ratio": 0.20240852246410376,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 919,
+          "negative_predicted_ratio": 0.22641044592264103,
+          "positive_columns": 8,
+          "positive_predicted": 6,
+          "positive_recall": 0.75
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3916,
+          "negative_predicted_ratio": 1.0,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 20,
+          "negative_predicted_ratio": 0.005583472920156337,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 235,
+          "negative_predicted_ratio": 0.4510556621880998,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 5,
+          "negative_predicted_ratio": 0.04,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    },
+    "0.4": {
+      "rates": {
+        "tp": 1186763,
+        "fp": 243115,
+        "fn": 107772,
+        "precision": 0.8299750048605545,
+        "recall": 0.9167484849772312,
+        "iou": 0.7718030761226548
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 26478,
+          "fp": 17481,
+          "fn": 6858,
+          "precision": 0.6023339930389682,
+          "recall": 0.7942764578833693,
+          "iou": 0.5210461066178641,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 224737,
+          "fp": 92288,
+          "fn": 55518,
+          "precision": 0.7088936203769419,
+          "recall": 0.8019018393962641,
+          "iou": 0.6032511683215092,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 757234,
+          "fp": 124518,
+          "fn": 44260,
+          "precision": 0.8587834220960089,
+          "recall": 0.9447781268481111,
+          "iou": 0.817736703196071,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 94803,
+          "fp": 8817,
+          "fn": 946,
+          "precision": 0.9149102489866822,
+          "recall": 0.9901200012532768,
+          "iou": 0.9066331312281238,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 40971,
+          "fp": 11,
+          "fn": 178,
+          "precision": 0.9997315894783075,
+          "recall": 0.9956742569685776,
+          "iou": 0.9954081632653061,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42540,
+          "fp": 0,
+          "fn": 12,
+          "precision": 1.0,
+          "recall": 0.9997179921037789,
+          "iou": 0.9997179921037789,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1186763,
+          "predicted_ratio": 0.9167484849772312
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 22544,
+          "predicted_ratio": 0.47034278441926936
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 708,
+          "predicted_ratio": 0.058711335931669294
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 147348,
+          "predicted_ratio": 0.0009860019613909582
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 95059,
+          "predicted_ratio": 0.009475774617336563
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 261089,
+          "predicted_ratio": 0.012072898036543165
+        }
+      },
+      "predicted_columns": 1713511,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.4021175940527146
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.42308455736403333
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.4690581677861941
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.5437495828605753
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.557642407018411
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.8114423686849052
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.8998136431971937
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.9286581724249977
+        }
+      ],
+      "blobs": {
+        "blobs": 1171,
+        "columns": 1322455,
+        "false_blobs": 292,
+        "false_blob_columns": 13507,
+        "false_blobs_on_positive_columns": 3
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 4375,
+          "negative_predicted_ratio": 0.003255976297980997,
+          "positive_columns": 9506,
+          "positive_predicted": 6071,
+          "positive_recall": 0.6386492741426467
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 12594,
+          "negative_predicted_ratio": 0.04133937744748875,
+          "positive_columns": 1933,
+          "positive_predicted": 1064,
+          "positive_recall": 0.5504397309881014
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 11720,
+          "negative_predicted_ratio": 0.06419314907927744,
+          "positive_columns": 2372,
+          "positive_predicted": 2117,
+          "positive_recall": 0.892495784148398
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 35,
+          "negative_predicted_ratio": 0.0004744025915935861,
+          "positive_columns": 938,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 3.9732994278448824e-05,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 345,
+          "negative_predicted_ratio": 0.018223114303824214,
+          "positive_columns": 255,
+          "positive_predicted": 49,
+          "positive_recall": 0.19215686274509805
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 333,
+          "negative_predicted_ratio": 0.026208090665827168,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 203,
+          "negative_predicted_ratio": 0.026408221672954337,
+          "positive_columns": 239,
+          "positive_predicted": 151,
+          "positive_recall": 0.6317991631799164
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 762,
+          "negative_predicted_ratio": 0.17647058823529413,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 692,
+          "negative_predicted_ratio": 0.17048534121704853,
+          "positive_columns": 8,
+          "positive_predicted": 5,
+          "positive_recall": 0.625
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3916,
+          "negative_predicted_ratio": 1.0,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 20,
+          "negative_predicted_ratio": 0.005583472920156337,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 229,
+          "negative_predicted_ratio": 0.43953934740882916,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 2,
+          "negative_predicted_ratio": 0.016,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    },
+    "0.5": {
+      "rates": {
+        "tp": 1176889,
+        "fp": 208653,
+        "fn": 117646,
+        "precision": 0.8494069468843239,
+        "recall": 0.9091210357387015,
+        "iou": 0.7829286822406778
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 26248,
+          "fp": 13516,
+          "fn": 7088,
+          "precision": 0.6600945578915602,
+          "recall": 0.7873770098392129,
+          "iou": 0.5602322206095791,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 218623,
+          "fp": 74320,
+          "fn": 61632,
+          "precision": 0.7462987680197172,
+          "recall": 0.7800859931134145,
+          "iou": 0.6165775928928999,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 753836,
+          "fp": 112529,
+          "fn": 47658,
+          "precision": 0.8701136357078136,
+          "recall": 0.9405385442685784,
+          "iou": 0.824745110352803,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 94701,
+          "fp": 8277,
+          "fn": 1048,
+          "precision": 0.9196236089261784,
+          "recall": 0.9890547159761459,
+          "iou": 0.9103589487243574,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 40953,
+          "fp": 11,
+          "fn": 196,
+          "precision": 0.9997314715359829,
+          "recall": 0.9952368222800068,
+          "iou": 0.9949708454810495,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42528,
+          "fp": 0,
+          "fn": 24,
+          "precision": 1.0,
+          "recall": 0.9994359842075579,
+          "iou": 0.9994359842075579,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1176889,
+          "predicted_ratio": 0.9091210357387015
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 21314,
+          "predicted_ratio": 0.4446808954538816
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 581,
+          "predicted_ratio": 0.04817978273488681
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 124124,
+          "predicted_ratio": 0.0008305949687521466
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 83948,
+          "predicted_ratio": 0.008368195831811505
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 247118,
+          "predicted_ratio": 0.011426871361851604
+        }
+      },
+      "predicted_columns": 1653974,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.3790268078396035
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.4002580389043271
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.4447620408746606
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.5133818327437762
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.5257630050661065
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.7940701029240245
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.8862988599348535
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.9225016927369333
+        }
+      ],
+      "blobs": {
+        "blobs": 1100,
+        "columns": 1277974,
+        "false_blobs": 226,
+        "false_blob_columns": 10379,
+        "false_blobs_on_positive_columns": 3
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 3010,
+          "negative_predicted_ratio": 0.002240111693010926,
+          "positive_columns": 9506,
+          "positive_predicted": 5879,
+          "positive_recall": 0.6184515043130654
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 10637,
+          "negative_predicted_ratio": 0.034915591385496096,
+          "positive_columns": 1933,
+          "positive_predicted": 959,
+          "positive_recall": 0.496120020693223
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 9768,
+          "negative_predicted_ratio": 0.05350159387426468,
+          "positive_columns": 2372,
+          "positive_predicted": 2087,
+          "positive_recall": 0.8798482293423272
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 13,
+          "negative_predicted_ratio": 0.0001762066768776177,
+          "positive_columns": 938,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 3.9732994278448824e-05,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 116,
+          "negative_predicted_ratio": 0.006127192055778576,
+          "positive_columns": 255,
+          "positive_predicted": 31,
+          "positive_recall": 0.12156862745098039
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 262,
+          "negative_predicted_ratio": 0.020620179442782938,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 145,
+          "negative_predicted_ratio": 0.018863015480681672,
+          "positive_columns": 239,
+          "positive_predicted": 129,
+          "positive_recall": 0.5397489539748954
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 658,
+          "negative_predicted_ratio": 0.1523853635942566,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 565,
+          "negative_predicted_ratio": 0.1391968465139197,
+          "positive_columns": 8,
+          "positive_predicted": 1,
+          "positive_recall": 0.125
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3916,
+          "negative_predicted_ratio": 1.0,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 19,
+          "negative_predicted_ratio": 0.00530429927414852,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 219,
+          "negative_predicted_ratio": 0.42034548944337813,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.008,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    },
+    "0.6": {
+      "rates": {
+        "tp": 1164918,
+        "fp": 177513,
+        "fn": 129617,
+        "precision": 0.867767505368991,
+        "recall": 0.8998736998227163,
+        "iou": 0.7913587056943795
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 26082,
+          "fp": 10222,
+          "fn": 7254,
+          "precision": 0.7184332304980168,
+          "recall": 0.7823974082073434,
+          "iou": 0.5987878231323752,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 211182,
+          "fp": 58530,
+          "fn": 69073,
+          "precision": 0.7829907456842855,
+          "recall": 0.753535173324294,
+          "iou": 0.6233510928760128,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 749598,
+          "fp": 100991,
+          "fn": 51896,
+          "precision": 0.8812693321921633,
+          "recall": 0.9352509189089375,
+          "iou": 0.8305933062599379,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 94596,
+          "fp": 7760,
+          "fn": 1153,
+          "precision": 0.9241861737465317,
+          "recall": 0.9879580987790996,
+          "iou": 0.913891545662696,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 40933,
+          "fp": 10,
+          "fn": 216,
+          "precision": 0.9997557580050314,
+          "recall": 0.9947507837371503,
+          "iou": 0.9945090988605165,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42527,
+          "fp": 0,
+          "fn": 25,
+          "precision": 1.0,
+          "recall": 0.9994124835495394,
+          "iou": 0.9994124835495394,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1164918,
+          "predicted_ratio": 0.8998736998227163
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 20025,
+          "predicted_ratio": 0.41778807035112975
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 445,
+          "predicted_ratio": 0.03690189899660005
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 103506,
+          "predicted_ratio": 0.0006926264286975901
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 73562,
+          "predicted_ratio": 0.007332887284744341
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 233924,
+          "predicted_ratio": 0.010816773591764965
+        }
+      },
+      "predicted_columns": 1596380,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.35559810768191036
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.37693529178245333
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.41732170930398743
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.4825468864713342
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.4965402199431608
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.7754087291031491
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.8703567401653721
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.9147414242225663
+        }
+      ],
+      "blobs": {
+        "blobs": 1063,
+        "columns": 1235383,
+        "false_blobs": 194,
+        "false_blob_columns": 7972,
+        "false_blobs_on_positive_columns": 3
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 2081,
+          "negative_predicted_ratio": 0.0015487283831082182,
+          "positive_columns": 9506,
+          "positive_predicted": 5696,
+          "positive_recall": 0.5992005049442457
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 8581,
+          "negative_predicted_ratio": 0.02816684118444505,
+          "positive_columns": 1933,
+          "positive_predicted": 878,
+          "positive_recall": 0.45421624418003104
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 8002,
+          "negative_predicted_ratio": 0.04382880366317219,
+          "positive_columns": 2372,
+          "positive_predicted": 2056,
+          "positive_recall": 0.866779089376054
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 6,
+          "negative_predicted_ratio": 8.132615855890047e-05,
+          "positive_columns": 938,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 61,
+          "negative_predicted_ratio": 0.003222057891400803,
+          "positive_columns": 255,
+          "positive_predicted": 13,
+          "positive_recall": 0.050980392156862744
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 226,
+          "negative_predicted_ratio": 0.017786872343774594,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 89,
+          "negative_predicted_ratio": 0.011577988812280473,
+          "positive_columns": 239,
+          "positive_predicted": 103,
+          "positive_recall": 0.4309623430962343
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 569,
+          "negative_predicted_ratio": 0.1317739694302918,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 437,
+          "negative_predicted_ratio": 0.1076619857107662,
+          "positive_columns": 8,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3916,
+          "negative_predicted_ratio": 1.0,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 14,
+          "negative_predicted_ratio": 0.003908431044109436,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 208,
+          "negative_predicted_ratio": 0.39923224568138194,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    },
+    "0.7": {
+      "rates": {
+        "tp": 1149794,
+        "fp": 146938,
+        "fn": 144741,
+        "precision": 0.8866859150541515,
+        "recall": 0.8881907403044337,
+        "iou": 0.7976521239038122
+      },
+      "by_y_window": [
+        {
+          "y_min": -64,
+          "tp": 25937,
+          "fp": 7272,
+          "fn": 7399,
+          "precision": 0.7810232165979102,
+          "recall": 0.7780477561795056,
+          "iou": 0.6387165090622537,
+          "positive_columns": 33336,
+          "small_proposal_columns": 8508,
+          "quiet_proposal_columns": 66,
+          "unchanged_columns": 19671321,
+          "noise_only_columns": 1704864,
+          "significant_unlabelled_columns": 8990609
+        },
+        {
+          "y_min": 0,
+          "tp": 202081,
+          "fp": 43739,
+          "fn": 78174,
+          "precision": 0.8220689935725327,
+          "recall": 0.7210611764286097,
+          "iou": 0.623718340463095,
+          "positive_columns": 280255,
+          "small_proposal_columns": 18395,
+          "quiet_proposal_columns": 10462,
+          "unchanged_columns": 17530655,
+          "noise_only_columns": 4012092,
+          "significant_unlabelled_columns": 8556845
+        },
+        {
+          "y_min": 64,
+          "tp": 743858,
+          "fp": 88747,
+          "fn": 57636,
+          "precision": 0.8934104407251938,
+          "recall": 0.9280892932448652,
+          "iou": 0.8355692447326061,
+          "positive_columns": 801494,
+          "small_proposal_columns": 20505,
+          "quiet_proposal_columns": 1274,
+          "unchanged_columns": 21423176,
+          "noise_only_columns": 4172016,
+          "significant_unlabelled_columns": 3990239
+        },
+        {
+          "y_min": 128,
+          "tp": 94481,
+          "fp": 7171,
+          "fn": 1268,
+          "precision": 0.9294553968441349,
+          "recall": 0.986757041849001,
+          "iou": 0.9180042751651768,
+          "positive_columns": 95749,
+          "small_proposal_columns": 456,
+          "quiet_proposal_columns": 248,
+          "unchanged_columns": 30081387,
+          "noise_only_columns": 142819,
+          "significant_unlabelled_columns": 88045
+        },
+        {
+          "y_min": 192,
+          "tp": 40911,
+          "fp": 9,
+          "fn": 238,
+          "precision": 0.9997800586510264,
+          "recall": 0.9942161413400082,
+          "iou": 0.9939987365761213,
+          "positive_columns": 41149,
+          "small_proposal_columns": 67,
+          "quiet_proposal_columns": 9,
+          "unchanged_columns": 30367396,
+          "noise_only_columns": 1,
+          "significant_unlabelled_columns": 82
+        },
+        {
+          "y_min": 256,
+          "tp": 42526,
+          "fp": 0,
+          "fn": 26,
+          "precision": 1.0,
+          "recall": 0.999388982891521,
+          "iou": 0.999388982891521,
+          "positive_columns": 42552,
+          "small_proposal_columns": 0,
+          "quiet_proposal_columns": 0,
+          "unchanged_columns": 30365930,
+          "noise_only_columns": 0,
+          "significant_unlabelled_columns": 222
+        }
+      ],
+      "columns": {
+        "positive": {
+          "columns": 1294535,
+          "predicted": 1149794,
+          "predicted_ratio": 0.8881907403044337
+        },
+        "small_proposal": {
+          "columns": 47931,
+          "predicted": 18689,
+          "predicted_ratio": 0.38991466900335897
+        },
+        "quiet_proposal": {
+          "columns": 12059,
+          "predicted": 344,
+          "predicted_ratio": 0.02852641180860768
+        },
+        "unchanged": {
+          "columns": 149439865,
+          "predicted": 83447,
+          "predicted_ratio": 0.0005583985237138698
+        },
+        "noise_only": {
+          "columns": 10031792,
+          "predicted": 63147,
+          "predicted_ratio": 0.006294687928138861
+        },
+        "significant_unlabelled": {
+          "columns": 21626042,
+          "predicted": 219899,
+          "predicted_ratio": 0.010168249927564184
+        }
+      },
+      "predicted_columns": 1535320,
+      "recall_by_proposal_voxels": [
+        {
+          "min_voxels": 1,
+          "max_voxels": 15,
+          "columns": 8878,
+          "recall": 0.3320567695426898
+        },
+        {
+          "min_voxels": 16,
+          "max_voxels": 31,
+          "columns": 10076,
+          "recall": 0.3550019849146487
+        },
+        {
+          "min_voxels": 32,
+          "max_voxels": 63,
+          "columns": 13994,
+          "recall": 0.3890238673717307
+        },
+        {
+          "min_voxels": 64,
+          "max_voxels": 127,
+          "columns": 14983,
+          "recall": 0.44850830941733966
+        },
+        {
+          "min_voxels": 128,
+          "max_voxels": 255,
+          "columns": 16186,
+          "recall": 0.46719387124675643
+        },
+        {
+          "min_voxels": 256,
+          "max_voxels": 1023,
+          "columns": 48871,
+          "recall": 0.7525321765464181
+        },
+        {
+          "min_voxels": 1024,
+          "max_voxels": 4095,
+          "columns": 127712,
+          "recall": 0.851360874467552
+        },
+        {
+          "min_voxels": 4096,
+          "max_voxels": null,
+          "columns": 1101766,
+          "recall": 0.904662151491333
+        }
+      ],
+      "blobs": {
+        "blobs": 1023,
+        "columns": 1188624,
+        "false_blobs": 150,
+        "false_blob_columns": 7145,
+        "false_blobs_on_positive_columns": 5
+      },
+      "structures": {
+        "mineshaft": {
+          "negative_columns": 1343683,
+          "negative_predicted": 1406,
+          "negative_predicted_ratio": 0.0010463777542768643,
+          "positive_columns": 9506,
+          "positive_predicted": 5484,
+          "positive_recall": 0.5768988007574164
+        },
+        "trial_chambers": {
+          "negative_columns": 304649,
+          "negative_predicted": 6340,
+          "negative_predicted_ratio": 0.020810834763941456,
+          "positive_columns": 1933,
+          "positive_predicted": 761,
+          "positive_recall": 0.3936885669943094
+        },
+        "village": {
+          "negative_columns": 182574,
+          "negative_predicted": 6333,
+          "negative_predicted_ratio": 0.03468730487364028,
+          "positive_columns": 2372,
+          "positive_predicted": 2022,
+          "positive_recall": 0.8524451939291737
+        },
+        "ancient_city": {
+          "negative_columns": 73777,
+          "negative_predicted": 5,
+          "negative_predicted_ratio": 6.777179879908372e-05,
+          "positive_columns": 938,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "monument": {
+          "negative_columns": 25168,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "stronghold": {
+          "negative_columns": 18932,
+          "negative_predicted": 33,
+          "negative_predicted_ratio": 0.0017430804986266638,
+          "positive_columns": 255,
+          "positive_predicted": 4,
+          "positive_recall": 0.01568627450980392
+        },
+        "ocean_ruin": {
+          "negative_columns": 12706,
+          "negative_predicted": 183,
+          "negative_predicted_ratio": 0.014402644419959074,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "shipwreck": {
+          "negative_columns": 7687,
+          "negative_predicted": 62,
+          "negative_predicted_ratio": 0.00806556524001561,
+          "positive_columns": 239,
+          "positive_predicted": 81,
+          "positive_recall": 0.3389121338912134
+        },
+        "ruined_portal": {
+          "negative_columns": 4318,
+          "negative_predicted": 480,
+          "negative_predicted_ratio": 0.111162575266327,
+          "positive_columns": 36,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "trail_ruins": {
+          "negative_columns": 4059,
+          "negative_predicted": 327,
+          "negative_predicted_ratio": 0.08056171470805618,
+          "positive_columns": 8,
+          "positive_predicted": 0,
+          "positive_recall": 0.0
+        },
+        "mansion": {
+          "negative_columns": 3916,
+          "negative_predicted": 3913,
+          "negative_predicted_ratio": 0.9992339121552605,
+          "positive_columns": 133,
+          "positive_predicted": 133,
+          "positive_recall": 1.0
+        },
+        "pillager_outpost": {
+          "negative_columns": 3582,
+          "negative_predicted": 12,
+          "negative_predicted_ratio": 0.0033500837520938024,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "igloo": {
+          "negative_columns": 521,
+          "negative_predicted": 199,
+          "negative_predicted_ratio": 0.381957773512476,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "jungle_pyramid": {
+          "negative_columns": 156,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "swamp_hut": {
+          "negative_columns": 125,
+          "negative_predicted": 0,
+          "negative_predicted_ratio": 0.0,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        },
+        "buried_treasure": {
+          "negative_columns": 21,
+          "negative_predicted": 1,
+          "negative_predicted_ratio": 0.047619047619047616,
+          "positive_columns": 0,
+          "positive_predicted": 0,
+          "positive_recall": null
+        }
+      }
+    }
+  },
+  "model_dir": "..\\models\\bev_pairs_v7_ruins_hnw4",
+  "model": "bev_pairs_v7_ruins_hnw4",
+  "target_world_dir": "D:\\dws\\ppl9-normal1",
+  "clean_world_dir": "D:\\Projects\\MCwiz-data\\clean_ppl9",
+  "proposals_dir": "D:\\Projects\\MCwiz-data\\raw_diff_run\\context_components_full_v3",
+  "regions": [
+    "r.-1.-1",
+    "r.-1.6",
+    "r.-10.-3",
+    "r.-10.-4",
+    "r.-10.0",
+    "r.-10.1",
+    "r.-10.3",
+    "r.-10.8",
+    "r.-10.9",
+    "r.-11.-2",
+    "r.-11.-4",
+    "r.-11.-6",
+    "r.-11.10",
+    "r.-11.9",
+    "r.-12.-12",
+    "r.-12.-6",
+    "r.-12.-9",
+    "r.-12.10",
+    "r.-12.8",
+    "r.-2.-11",
+    "r.-2.-2",
+    "r.-2.-4",
+    "r.-2.1",
+    "r.-2.10",
+    "r.-2.7",
+    "r.-2.8",
+    "r.-3.-11",
+    "r.-3.-4",
+    "r.-3.1",
+    "r.-3.10",
+    "r.-3.3",
+    "r.-3.6",
+    "r.-4.-11",
+    "r.-4.-12",
+    "r.-4.-6",
+    "r.-4.-8",
+    "r.-4.0",
+    "r.-4.10",
+    "r.-4.7",
+    "r.-5.-11",
+    "r.-5.-5",
+    "r.-6.-9",
+    "r.-6.10",
+    "r.-6.11",
+    "r.-7.-9",
+    "r.-7.1",
+    "r.-7.4",
+    "r.-7.7",
+    "r.-7.8",
+    "r.-7.9",
+    "r.-8.-10",
+    "r.-8.-5",
+    "r.-8.6",
+    "r.-8.7",
+    "r.-8.8",
+    "r.-9.-1",
+    "r.-9.-5",
+    "r.-9.-9",
+    "r.-9.6",
+    "r.-9.8",
+    "r.0.-5",
+    "r.0.-7",
+    "r.0.2",
+    "r.0.5",
+    "r.1.-11",
+    "r.1.-8",
+    "r.1.10",
+    "r.1.11",
+    "r.1.7",
+    "r.10.-11",
+    "r.10.0",
+    "r.10.5",
+    "r.11.-1",
+    "r.11.-11",
+    "r.11.-6",
+    "r.11.-8",
+    "r.11.0",
+    "r.11.1",
+    "r.2.-2",
+    "r.2.-3",
+    "r.2.-8",
+    "r.2.11",
+    "r.2.3",
+    "r.2.4",
+    "r.3.-3",
+    "r.3.-6",
+    "r.3.-9",
+    "r.3.0",
+    "r.3.3",
+    "r.3.5",
+    "r.3.9",
+    "r.4.-4",
+    "r.4.-8",
+    "r.4.0",
+    "r.4.10",
+    "r.4.3",
+    "r.5.-8",
+    "r.5.0",
+    "r.5.11",
+    "r.5.7",
+    "r.6.0",
+    "r.6.1",
+    "r.6.11",
+    "r.6.3",
+    "r.6.9",
+    "r.7.-10",
+    "r.7.-3",
+    "r.7.-8",
+    "r.7.8",
+    "r.8.1",
+    "r.8.11",
+    "r.8.4",
+    "r.9.-8",
+    "r.9.11",
+    "r.9.2",
+    "r.9.9"
+  ],
+  "regions_missing": [],
+  "held_out": true,
+  "min_proposal_voxels": 128,
+  "min_blob_columns": 16,
+  "quiet_radius": 4,
+  "reference_format": "mcwiz_bev_world_reference_v3"
+}
