@@ -9,7 +9,7 @@ from typing import Iterable
 import numpy as np
 import torch
 
-from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
+from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES, feature_version_of
 from mcwiz_data.detection.seg_model import NORM_BATCH, BEVUNet
 from mcwiz_data.detection.train_bev_pairs import PairedBEVDataset, normalize_region_name
 
@@ -30,6 +30,8 @@ def evaluate_bev_pairs(
     output_path: str | Path | None = None,
     device: str = "auto",
     min_proposal_voxels: int | None = None,
+    hard_negatives: bool | None = None,
+    noise_negatives: bool | None = None,
 ) -> dict:
     """Column-level metrics of a trained BEV model on selected regions.
 
@@ -41,6 +43,11 @@ def evaluate_bev_pairs(
     Pass it explicitly to score an older model against the same labels as a
     newer one. Recall by proposal size always covers every proposal, also the
     ones below the limit, so the table shows what a limit would cut off.
+
+    `hard_negatives` and `noise_negatives` choose the labels the same way and
+    default to what the model was trained with. `hard_negatives` also decides
+    whether the `hard_negative` samples are scored, so set both explicitly to
+    compare two models on the same tiles and labels.
     """
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -50,13 +57,25 @@ def evaluate_bev_pairs(
     thresholds = sorted({float(value) for value in thresholds})
     if min_proposal_voxels is None:
         min_proposal_voxels = int(config.get("min_proposal_voxels", 0))
+    if hard_negatives is None:
+        hard_negatives = bool(config.get("hard_negatives", True))
+    if noise_negatives is None:
+        noise_negatives = bool(config.get("noise_negatives", False))
 
     dataset = PairedBEVDataset(
         data_dir,
         target_mode=config.get("target_mode", "combined"),
         feature_mode=config.get("feature_mode", "target"),
         min_proposal_voxels=min_proposal_voxels,
+        hard_negatives=hard_negatives,
+        noise_negatives=noise_negatives,
+        structure_channel=bool(config.get("structure_channel", False)),
     )
+    if feature_version_of(dataset.config) != feature_version_of(config):
+        raise ValueError(
+            f"{data_dir} holds features of version {feature_version_of(dataset.config)}, "
+            f"but {model_dir} was trained on version {feature_version_of(config)}"
+        )
     if regions is None:
         regions = config.get("val_regions") or []
     wanted = {normalize_region_name(region) for region in regions}
@@ -82,7 +101,7 @@ def evaluate_bev_pairs(
         dataset.feature_names.index(name)
         for name in ("crafted_fraction", "functional_fraction")
         if name in dataset.feature_names
-    ] if list(dataset.feature_names) == list(BEV_FEATURE_NAMES) else []
+    ] if list(dataset.feature_names)[:len(BEV_FEATURE_NAMES)] == list(BEV_FEATURE_NAMES) else []
 
     counts = {f"model@{threshold:g}": [0, 0, 0] for threshold in thresholds}
     if rule_channels:
@@ -96,6 +115,8 @@ def evaluate_bev_pairs(
     # [columns, predicted positive] per proposal-size bucket; [tp, fp, fn, tiles] per tile bucket.
     size_counts = [[0, 0] for _ in PROPOSAL_VOXEL_BUCKETS]
     tile_counts = [[0, 0, 0, 0] for _ in TILE_POSITIVE_BUCKETS]
+    # [tp, fp, fn, tiles] per Y window, keyed by the lowest Y of the window.
+    window_counts: dict[int, list[int]] = {}
 
     with torch.no_grad():
         for index in indices:
@@ -116,6 +137,11 @@ def evaluate_bev_pairs(
                 _accumulate(counts[RULE_BASELINE_NAME], rule, truth, valid)
 
             predicted = probs >= 0.5
+            world_y = dataset.manifest[index].get("world_y")
+            if world_y is not None:
+                window = window_counts.setdefault(int(world_y), [0, 0, 0, 0])
+                _accumulate(window, predicted, truth, valid)
+                window[3] += 1
             unlabeled_columns += int((~valid).sum())
             unlabeled_predicted += int((predicted & ~valid).sum())
             tile_positives = int((truth & valid).sum())
@@ -143,6 +169,8 @@ def evaluate_bev_pairs(
         "held_out": bool(wanted) and wanted <= {normalize_region_name(r) for r in config.get("val_regions") or []},
         "samples": len(indices),
         "min_proposal_voxels": int(min_proposal_voxels),
+        "hard_negatives": bool(hard_negatives),
+        "noise_negatives": bool(noise_negatives),
         "positive_columns": positive_columns,
         "negative_columns": negative_columns,
         "metrics": {name: _metrics(*values) for name, values in counts.items()},
@@ -162,6 +190,10 @@ def evaluate_bev_pairs(
             }
             for position, (lower, values) in enumerate(zip(TILE_POSITIVE_BUCKETS, tile_counts))
             if values[3]
+        ],
+        "by_y_window": [
+            {"y_min": y, "tiles": values[3], **_metrics(values[0], values[1], values[2])}
+            for y, values in sorted(window_counts.items())
         ],
         "recall_by_proposal_voxels": [
             {

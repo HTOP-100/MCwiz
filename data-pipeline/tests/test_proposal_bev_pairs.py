@@ -10,7 +10,7 @@ import torch
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
 from mcwiz_data.detection.bev_scanner import BEVWorldScanner
-from mcwiz_data.detection.seg_model import BEVUNet, dice_loss
+from mcwiz_data.detection.seg_model import BEVUNet, dice_loss, segmentation_loss
 from mcwiz_data.detection.diff_proposals import DiffProposal, decode_mask_bits, encode_mask_bits
 from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs, normalize_region_name
 from mcwiz_data.detection.proposal_bev_pairs import (
@@ -502,3 +502,386 @@ def test_train_and_eval_with_min_proposal_voxels_and_named_val_regions(tmp_path)
     with pytest.raises(ValueError, match="split_by='region'"):
         train_bev_pairs(data_dir=data_dir, output_dir=tmp_path / "bad", epochs=1, device="cpu",
                         val_regions=["r.1.0"])
+
+
+def build_masked_dataset(tmp_path, monkeypatch, workers=1, **options):
+    """Three 16-column tiles: a build, plain ground, and grass an earlier model took for a build."""
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    dirt = palette.get_or_add(BlockState("minecraft:dirt"))
+    bricks = palette.get_or_add(BlockState("minecraft:stone_bricks"))
+    grass = palette.get_or_add(BlockState("minecraft:short_grass"))
+    palette_path = tmp_path / "palette.json"
+    palette.save(palette_path)
+    clean_world = tmp_path / "clean_world"
+    target_world = tmp_path / "target_world"
+    for world in (clean_world, target_world):
+        (world / "region").mkdir(parents=True)
+        (world / "region" / "r.0.0.mca").write_bytes(b"")
+
+    ground = np.full((16, 16, 16), air, dtype=np.int32)
+    ground[:, :4, :] = dirt
+    built = ground.copy()
+    built[3:7, 4:6, 3:7] = bricks        # the proposal: 16 columns
+    built[12, 4, 12] = dirt              # placed dirt, in no proposal: a real change
+    overgrown = ground.copy()
+    overgrown[2:5, 4, 2:5] = grass       # 9 columns the earlier model marked
+    overgrown[10:12, 4, 10:12] = grass   # 4 more columns of the same noise, never marked
+
+    def fake_load_region_sections(path, _palette):
+        if "target_world" in str(path):
+            return {(0, 0): {0: built}, (1, 0): {0: ground}, (2, 0): {0: overgrown}}
+        return {(0, 0): {0: ground}, (1, 0): {0: ground}, (2, 0): {0: ground}}
+
+    monkeypatch.setattr("mcwiz_data.detection.proposal_bev_pairs.load_region_sections", fake_load_region_sections)
+    proposals_dir = tmp_path / "proposals"
+    write_proposals(proposals_dir, (0, 0), [make_proposal("house", (3, 4, 3), np.ones((4, 2, 4), dtype=bool))])
+    mined_dir = tmp_path / "mined"
+    write_proposals(mined_dir, (0, 0), [make_proposal("blob", (34, 4, 2), np.ones((3, 1, 3), dtype=bool))])
+    # A village piece over the western half of the plain tile.
+    structures = [{"region": "r.0.0", "id": "minecraft:village_plains", "pieces": [
+        {"template": "house", "bbox": [16, 2, 0, 23, 9, 15]},
+    ]}]
+
+    output_dir = tmp_path / "dataset"
+    result = build_proposal_bev_pair_dataset(
+        clean_world, target_world, proposals_dir, output_dir, palette_path,
+        tile_shape=(16, 16, 16), x_stride=16, z_stride=16, y_stride=16, y_min=0, y_max=16,
+        min_positive_columns=4, negative_ratio=1.0, min_background_per_region=1,
+        structures=structures, hard_negatives_dir=mined_dir, min_hard_negative_columns=8, workers=workers,
+        **options,
+    )
+    return output_dir, result
+
+
+def test_build_proposal_bev_pair_dataset_writes_hard_negative_significant_and_structure_masks(tmp_path, monkeypatch):
+    output_dir, result = build_masked_dataset(tmp_path, monkeypatch)
+
+    assert (result["positive_samples"], result["background_samples"], result["hard_negative_samples"]) == (1, 1, 1)
+    assert result["hard_negative_columns"] == 9
+    assert result["noise_only_columns"] == 13
+    assert result["structure_columns"] == 8 * 16
+    assert result["positive_insignificant_columns"] == 0
+
+    manifest = json.loads((output_dir / "manifest.json").read_text())
+    by_kind = {entry["kind"]: entry for entry in manifest}
+    assert by_kind["hard_negative"]["world_x"] == 32
+    assert all(entry["file"].startswith("proposal_r.0.0_") for entry in manifest)
+
+    positive = np.load(output_dir / by_kind["positive"]["file"])
+    # The build and the placed dirt are changes a player made; nothing here was mined.
+    assert positive["significant_mask"].sum() == 17
+    assert positive["significant_mask"][12, 12] == 1
+    assert positive["hard_negative_mask"].sum() == 0
+    assert positive["structure_mask"].sum() == 0
+
+    background = np.load(output_dir / by_kind["background"]["file"])
+    assert background["structure_mask"][:8, :].all() and not background["structure_mask"][8:, :].any()
+
+    mined = np.load(output_dir / by_kind["hard_negative"]["file"])
+    assert mined["hard_negative_mask"].sum() == 9
+    assert mined["hard_negative_mask"][2:5, 2:5].all()
+    # Grass against air is natural noise: changed, but not significant.
+    assert mined["weak_mask"].sum() == 13
+    assert mined["significant_mask"].sum() == 0
+    # The stored loss mask is the plain one; the trainer adds what its switches ask for.
+    assert mined["loss_mask"].sum() == 256 - 13
+
+    config = json.loads((output_dir / "config.json").read_text())
+    assert config["feature_version"] == 2
+    assert config["significant_mask"] is True and config["structure_mask"] is True
+    assert config["hard_negative_samples"] == 1
+
+
+@pytest.mark.parametrize("quiet_radius, positive_tiles", [(3, 1), (-1, 2)])
+def test_proposal_columns_far_from_any_real_change_are_not_positive(tmp_path, monkeypatch, quiet_radius, positive_tiles):
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    dirt = palette.get_or_add(BlockState("minecraft:dirt"))
+    bricks = palette.get_or_add(BlockState("minecraft:stone_bricks"))
+    moss = palette.get_or_add(BlockState("minecraft:moss_carpet"))
+    palette_path = tmp_path / "palette.json"
+    palette.save(palette_path)
+    clean_world = tmp_path / "clean_world"
+    target_world = tmp_path / "target_world"
+    for world in (clean_world, target_world):
+        (world / "region").mkdir(parents=True)
+        (world / "region" / "r.0.0.mca").write_bytes(b"")
+
+    ground = np.full((16, 16, 16), air, dtype=np.int32)
+    ground[:, :4, :] = dirt
+    built = ground.copy()
+    built[3:7, 4:6, 3:7] = bricks        # a house
+    lush_clean = ground.copy()
+    lush_clean[2, 4, 2] = moss           # clean lush-cave habitat
+    mossy = lush_clean.copy()
+    mossy[4:8, 4, 4:8] = moss            # moss that grew elsewhere inside the lush cave
+
+    def fake_load_region_sections(path, _palette):
+        if "target_world" in str(path):
+            return {(0, 0): {0: built}, (1, 0): {0: mossy}}
+        return {(0, 0): {0: ground}, (1, 0): {0: lush_clean}}
+
+    monkeypatch.setattr("mcwiz_data.detection.proposal_bev_pairs.load_region_sections", fake_load_region_sections)
+    proposals_dir = tmp_path / "proposals"
+    write_proposals(proposals_dir, (0, 0), [
+        make_proposal("house", (3, 4, 3), np.ones((4, 2, 4), dtype=bool)),
+        # The proposal filters kept the moss, as they do next to the planks of a generated mineshaft.
+        make_proposal("moss", (20, 4, 4), np.ones((4, 1, 4), dtype=bool)),
+    ])
+
+    output_dir = tmp_path / "dataset"
+    result = build_proposal_bev_pair_dataset(
+        clean_world, target_world, proposals_dir, output_dir, palette_path,
+        tile_shape=(16, 16, 16), x_stride=16, z_stride=16, y_stride=16, y_min=0, y_max=16,
+        min_positive_columns=4, negative_ratio=1.0, min_background_per_region=1, quiet_radius=quiet_radius,
+    )
+
+    assert result["positive_samples"] == positive_tiles
+    assert result["quiet_proposal_columns"] == (16 if quiet_radius >= 0 else 0)
+    manifest = json.loads((output_dir / "manifest.json").read_text())
+    moss_tile = np.load(output_dir / next(entry["file"] for entry in manifest if entry["world_x"] == 16))
+    if quiet_radius >= 0:
+        # Not positive and not negative: changed columns outside a proposal carry no loss.
+        assert moss_tile["label_mask"].sum() == 0 and moss_tile["proposal_voxels"].sum() == 0
+        assert moss_tile["loss_mask"].sum() == 256 - 16
+    else:
+        assert moss_tile["label_mask"].sum() == 16
+    house_tile = np.load(output_dir / next(entry["file"] for entry in manifest if entry["world_x"] == 0))
+    assert house_tile["label_mask"].sum() == 16
+    assert json.loads((output_dir / "config.json").read_text())["quiet_radius"] == quiet_radius
+
+
+def test_paired_dataset_switches_change_labels_and_channels(tmp_path, monkeypatch):
+    output_dir, _ = build_masked_dataset(tmp_path, monkeypatch)
+
+    def sample(kind, **switches):
+        dataset = PairedBEVDataset(output_dir, target_mode="label", **switches)
+        index = next(i for i, entry in enumerate(dataset.manifest) if entry["kind"] == kind)
+        return dataset, dataset[index]
+
+    # Default: the mined columns are negative with loss, the other grass columns stay ignored.
+    dataset, mined = sample("hard_negative")
+    assert len(dataset) == 3
+    assert mined["mask"].sum() == 0
+    assert mined["loss_mask"][0, 2:5, 2:5].all()
+    assert mined["loss_mask"][0, 10:12, 10:12].sum() == 0
+    assert mined["features"].shape[0] == len(BEV_FEATURE_NAMES)
+
+    # Without hard negatives the sample is not used at all.
+    plain = PairedBEVDataset(output_dir, target_mode="label", hard_negatives=False)
+    assert [entry["kind"] for entry in plain.manifest] == ["positive", "background"]
+
+    # Noise negatives: every column changed by noise only gets loss; a real change outside proposals does not.
+    _, noisy = sample("hard_negative", noise_negatives=True)
+    assert noisy["loss_mask"].sum() == 256
+    _, positive = sample("positive", noise_negatives=True)
+    assert positive["loss_mask"][0, 12, 12] == 0
+    assert positive["mask"].sum() == 16
+
+    dataset, with_structures = sample("background", structure_channel=True)
+    assert with_structures["features"].shape[0] == len(BEV_FEATURE_NAMES) + 1
+    assert dataset.feature_names[-1] == "generated_structure_cover"
+    assert with_structures["features"][-1, :8, :].all() and not with_structures["features"][-1, 8:, :].any()
+
+    with pytest.raises(ValueError, match="target_mode='label'"):
+        PairedBEVDataset(output_dir, target_mode="combined", noise_negatives=True)
+    old_dataset = tmp_path / "old_dataset"
+    write_sized_dataset(old_dataset)
+    with pytest.raises(ValueError, match="significant_mask"):
+        PairedBEVDataset(old_dataset, target_mode="label", noise_negatives=True)
+    with pytest.raises(ValueError, match="structure_mask"):
+        PairedBEVDataset(old_dataset, target_mode="label", structure_channel=True)
+
+
+def test_hard_negative_weight_scales_the_loss_of_mined_columns_only(tmp_path, monkeypatch):
+    output_dir, _ = build_masked_dataset(tmp_path, monkeypatch)
+
+    def mined_sample(**switches):
+        dataset = PairedBEVDataset(output_dir, target_mode="label", **switches)
+        return dataset[next(i for i, entry in enumerate(dataset.manifest) if entry["kind"] == "hard_negative")]
+
+    plain, weighted = mined_sample(), mined_sample(hard_negative_weight=4.0)
+    hard = np.load(output_dir / plain["file"])["hard_negative_mask"].astype(bool)
+    assert hard[2:5, 2:5].all()
+    assert (weighted["loss_mask"][0].numpy()[hard] == 4.0).all()
+    # Every other column weighs what it did, and the columns with loss are the same ones.
+    assert np.array_equal(weighted["loss_mask"][0].numpy()[~hard], plain["loss_mask"][0].numpy()[~hard])
+    assert np.array_equal(weighted["loss_mask"].numpy() > 0, plain["loss_mask"].numpy() > 0)
+    assert np.array_equal(weighted["mask"], plain["mask"])
+
+    # A false positive on a mined column costs four times as much; one elsewhere costs the same.
+    def bce_part(item, column):
+        logits = torch.full_like(item["mask"], -10.0)[None]
+        logits[0, 0, column[0], column[1]] = 10.0
+        return float(segmentation_loss(logits, item["mask"][None], loss_mask=item["loss_mask"][None]))
+
+    other = tuple(np.argwhere(~hard & (plain["loss_mask"][0].numpy() > 0))[0])
+    columns, mined_columns = float(plain["loss_mask"].sum()), int(hard.sum())
+    assert bce_part(weighted, (3, 3)) * (columns + 3 * mined_columns) == pytest.approx(4 * bce_part(plain, (3, 3)) * columns, rel=1e-2)
+    assert bce_part(weighted, other) * (columns + 3 * mined_columns) == pytest.approx(bce_part(plain, other) * columns, rel=1e-2)
+
+    with pytest.raises(ValueError, match="above zero"):
+        PairedBEVDataset(output_dir, target_mode="label", hard_negative_weight=0.0)
+    with pytest.raises(ValueError, match="needs hard_negatives"):
+        PairedBEVDataset(output_dir, target_mode="label", hard_negatives=False, hard_negative_weight=4.0)
+
+
+def test_paired_dataset_leaves_out_samples_by_tag(tmp_path, monkeypatch):
+    output_dir, _ = build_masked_dataset(tmp_path, monkeypatch)
+    manifest_path = output_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    assert [entry["kind"] for entry in manifest] == ["positive", "background", "hard_negative"]
+    manifest[1]["tags"] = ["other_world", "other_house"]
+    manifest[2]["tags"] = ["other_world"]
+    manifest_path.write_text(json.dumps(manifest))
+
+    everything = PairedBEVDataset(output_dir, target_mode="label")
+    without_houses = PairedBEVDataset(output_dir, target_mode="label", exclude_tags=["other_house"])
+    base_only = PairedBEVDataset(output_dir, target_mode="label", exclude_tags=["other_world", "unused"])
+
+    assert len(everything) == 3 and everything.exclude_tags == []
+    assert [entry["kind"] for entry in without_houses.manifest] == ["positive", "hard_negative"]
+    assert [entry["kind"] for entry in base_only.manifest] == ["positive"]
+    assert base_only.exclude_tags == ["other_world", "unused"]
+    # The kept samples are the same arrays, whatever was left out before them.
+    assert np.array_equal(without_houses[1]["features"], everything[2]["features"])
+    # Both switches together: a sample goes if either says so.
+    assert [entry["kind"] for entry in PairedBEVDataset(
+        output_dir, target_mode="label", hard_negatives=False, exclude_tags=["other_house"],
+    ).manifest] == ["positive"]
+
+
+def test_build_proposal_bev_pair_dataset_is_reproducible(tmp_path, monkeypatch):
+    # The background tiles of a region are drawn from the seed and the region alone, so a rerun,
+    # with any number of workers, picks the same samples.
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first_dir, first = build_masked_dataset(tmp_path / "a", monkeypatch)
+    second_dir, second = build_masked_dataset(tmp_path / "b", monkeypatch)
+
+    assert json.loads((first_dir / "manifest.json").read_text()) == json.loads((second_dir / "manifest.json").read_text())
+    assert {k: v for k, v in first.items() if k != "output_dir"} == {k: v for k, v in second.items() if k != "output_dir"}
+
+
+def test_train_and_eval_with_structure_channel_and_noise_negatives(tmp_path, monkeypatch):
+    data_dir, _ = build_masked_dataset(tmp_path, monkeypatch)
+    model_dir = tmp_path / "model"
+
+    train_bev_pairs(
+        data_dir=data_dir, output_dir=model_dir, target_mode="label", base_channels=2, epochs=1,
+        batch_size=2, pos_weight=1.0, val_ratio=0.0, device="cpu",
+        noise_negatives=True, structure_channel=True,
+    )
+
+    config = json.loads((model_dir / "config.json").read_text())
+    assert config["in_channels"] == len(BEV_FEATURE_NAMES) + 1
+    assert config["feature_names"][-1] == "generated_structure_cover"
+    assert config["feature_version"] == 2
+    assert (config["hard_negatives"], config["noise_negatives"], config["structure_channel"]) == (True, True, True)
+
+    # The evaluation builds the input and the labels the way the model was trained.
+    report = evaluate_bev_pairs(data_dir, model_dir, device="cpu")
+    assert report["samples"] == 3
+    assert (report["hard_negatives"], report["noise_negatives"]) == (True, True)
+    assert report["positive_columns"] == 16
+    assert report["negative_columns"] == 3 * 256 - 16 - 1
+    assert [row["y_min"] for row in report["by_y_window"]] == [0]
+    # Other labels for the same model are an explicit choice: without hard negatives one sample goes.
+    plain = evaluate_bev_pairs(data_dir, model_dir, device="cpu", hard_negatives=False, noise_negatives=False)
+    assert plain["samples"] == 2
+    assert plain["negative_columns"] == 2 * 256 - 16 - 1
+
+    # A dataset of another feature version must not be scored with this model.
+    old_dataset = tmp_path / "old_dataset"
+    write_sized_dataset(old_dataset)
+    with pytest.raises(ValueError):
+        evaluate_bev_pairs(old_dataset, model_dir, device="cpu")
+
+
+def test_feature_version_3_goes_from_the_builder_through_training_to_serving(tmp_path, monkeypatch):
+    from mcwiz_data.detection.bev_features import feature_names_for_version, kind_channels, kind_plane_count
+    from mcwiz_data.detection.bev_proposals import load_target_world_model
+    from mcwiz_data.detection.train_bev_pairs import pack_bev_pair_dataset
+
+    data_dir, _ = build_masked_dataset(tmp_path, monkeypatch, feature_version=3)
+    names = feature_names_for_version(3)
+    config = json.loads((data_dir / "config.json").read_text())
+    assert (config["feature_version"], config["kind_counts"]) == (3, True)
+    assert config["feature_names"] == names and config["in_channels"] == len(names)
+
+    # A sample keeps the sixteen channels as they were and the blocks per material and shape as bytes.
+    manifest = json.loads((data_dir / "manifest.json").read_text())
+    sample = np.load(data_dir / manifest[0]["file"])
+    assert sample["features"].shape == (len(BEV_FEATURE_NAMES), 16, 16)
+    counts = sample["kind_counts"]
+    assert counts.shape == (kind_plane_count(), 16, 16) and counts.dtype == np.uint8
+    bricks = names.index("material:stone_bricks") - len(BEV_FEATURE_NAMES)
+    dirt = names.index("material:dirt") - len(BEV_FEATURE_NAMES)
+    assert counts[bricks, 3:7, 3:7].tolist() == [[2] * 4] * 4 and counts[bricks].sum() == 32
+    assert counts[dirt, 0, 0] == 4 and counts[dirt, 12, 12] == 5
+
+    dataset = PairedBEVDataset(data_dir, target_mode="label")
+    item = dataset[0]
+    assert dataset.feature_names == names and item["features"].shape == (len(names), 16, 16)
+    assert torch.equal(item["features"][len(BEV_FEATURE_NAMES):], torch.from_numpy(kind_channels(counts, 16)))
+    assert torch.equal(item["features"][:len(BEV_FEATURE_NAMES)], torch.from_numpy(sample["features"]))
+
+    # Packed, the counts are still bytes and the samples the same.
+    result = pack_bev_pair_dataset(data_dir, workers=1)
+    assert "kind_counts" in result["keys"]
+    index = json.loads((data_dir / "packed" / "packed.json").read_text())
+    assert index["keys"]["kind_counts"] == {"dtype": "uint8", "shape": [kind_plane_count(), 16, 16]}
+    packed = PairedBEVDataset(data_dir, target_mode="label")
+    assert packed._packed is not None and torch.equal(packed[0]["features"], item["features"])
+
+    model_dir = tmp_path / "model"
+    train_bev_pairs(
+        data_dir=data_dir, output_dir=model_dir, target_mode="label", base_channels=2, epochs=1,
+        batch_size=2, pos_weight=1.0, val_ratio=0.0, device="cpu",
+    )
+    model_config = json.loads((model_dir / "config.json").read_text())
+    assert (model_config["feature_version"], model_config["in_channels"]) == (3, len(names))
+    model, loaded, _ = load_target_world_model(model_dir, "cpu")
+    assert model(item["features"][None]).shape == (1, 1, 16, 16) and loaded["feature_names"] == names
+
+    # The sixteen channels of a version 2 dataset on the same world are the same numbers.
+    (tmp_path / "v2").mkdir()
+    old_dir, _ = build_masked_dataset(tmp_path / "v2", monkeypatch)
+    old = PairedBEVDataset(old_dir, target_mode="label")
+    assert old[0]["features"].shape[0] == len(BEV_FEATURE_NAMES)
+    assert torch.equal(old[0]["features"], item["features"][:len(BEV_FEATURE_NAMES)])
+
+
+def test_packed_arrays_give_the_same_samples_as_the_npz_files(tmp_path, monkeypatch):
+    from mcwiz_data.detection.train_bev_pairs import open_packed_arrays, pack_bev_pair_dataset
+
+    data_dir, _ = build_masked_dataset(tmp_path, monkeypatch)
+    switches = dict(target_mode="label", noise_negatives=True, structure_channel=True, min_proposal_voxels=8)
+    from_files = PairedBEVDataset(data_dir, **switches)
+    assert from_files._packed is None
+    expected = [from_files[i] for i in range(len(from_files))]
+
+    result = pack_bev_pair_dataset(data_dir, workers=2)
+    assert result["samples"] == 3
+    assert "features" in result["keys"] and "structure_mask" in result["keys"]
+
+    packed = PairedBEVDataset(data_dir, **switches)
+    assert packed._packed is not None
+    for want, got in zip(expected, [packed[i] for i in range(len(packed))]):
+        assert want["file"] == got["file"]
+        for key in ("features", "mask", "loss_mask", "proposal_voxels"):
+            assert torch.equal(want[key], got[key]), key
+
+    # Leaving samples out must not shift the rows the remaining ones are read from.
+    plain_files = [PairedBEVDataset(data_dir, target_mode="label", hard_negatives=False)[i] for i in range(2)]
+    assert [item["file"] for item in plain_files] == [entry["file"] for entry in packed.manifest[:2]]
+    for want, got in zip(expected[:2], plain_files):
+        assert torch.equal(want["features"][:len(BEV_FEATURE_NAMES)], got["features"])
+
+    # A pack made from another manifest is not trusted.
+    manifest_path = data_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest_path.write_text(json.dumps(manifest[::-1]))
+    assert open_packed_arrays(data_dir) is None
+    assert PairedBEVDataset(data_dir, target_mode="label")._packed is None

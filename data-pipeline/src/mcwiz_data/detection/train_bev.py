@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader
 
-from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES
+from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES, CURRENT_FEATURE_VERSION
 from mcwiz_data.detection.seg_model import BEVUNet, segmentation_loss
 from mcwiz_data.detection.synthetic_segmentation import SyntheticBEVSegmentationDataset
 
@@ -132,6 +132,7 @@ def train_bev_detector(
     config = {
         "architecture": "bev_unet",
         "feature_names": BEV_FEATURE_NAMES,
+        "feature_version": CURRENT_FEATURE_VERSION,
         "in_channels": len(BEV_FEATURE_NAMES),
         "base_channels": base_channels,
         "tile_shape": list(tile_shape),

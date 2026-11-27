@@ -14,7 +14,12 @@ import torch
 from scipy import ndimage
 
 from mcwiz_data.convert.palette import BlockPalette
-from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES, BEVFeatureExtractor
+from mcwiz_data.detection.bev_features import (
+    BEVFeatureExtractor,
+    feature_config_for,
+    feature_names_for_version,
+    feature_version_of,
+)
 from mcwiz_data.detection.scanner import merge_detections
 from mcwiz_data.detection.seg_model import BEVUNet
 from mcwiz_data.io.unified import BlockState
@@ -63,10 +68,16 @@ class BEVWorldScanner:
         base_channels = int(self.config.get("base_channels", 32))
         if in_channels <= 0:
             raise ValueError("BEV model config must include in_channels or feature_names")
-        if in_channels != len(BEV_FEATURE_NAMES):
+        if self.config.get("structure_channel"):
+            raise ValueError(
+                "This model takes the boxes of generated structures as an input channel, which "
+                "BEVWorldScanner cannot provide. Run it with export-bev-proposals instead."
+            )
+        expected = len(feature_names_for_version(feature_version_of(self.config)))
+        if in_channels != expected:
             raise ValueError(
                 "BEVWorldScanner serves target-world BEV models with "
-                f"{len(BEV_FEATURE_NAMES)} input channels, but this model config expects {in_channels}. "
+                f"{expected} input channels for this feature version, but this model config expects {in_channels}. "
                 "Train paired/reviewed data with feature_mode='target' or use a scanner that can provide clean-world inputs."
             )
 
@@ -81,7 +92,7 @@ class BEVWorldScanner:
 
         self.palette = BlockPalette.load(palette_path)
         self.air_id = self.palette.get_or_add(BlockState("minecraft:air"))
-        self.extractor = BEVFeatureExtractor.from_palette(self.palette)
+        self.extractor = BEVFeatureExtractor.from_palette(self.palette, config=feature_config_for(self.config))
 
         tile_x, tile_y, tile_z = self.tile_shape
         self.x_stride = x_stride or tile_x
@@ -114,7 +125,7 @@ class BEVWorldScanner:
                 region_x, region_z = _region_coords(region_file)
                 print(f"  [{i + 1}/{len(region_files)}] {region_file.name}... ", end="", flush=True)
                 chunks = load_region_sections(region_file, self.palette)
-                self.extractor = BEVFeatureExtractor.from_palette(self.palette)
+                self.extractor = BEVFeatureExtractor.from_palette(self.palette, config=feature_config_for(self.config))
                 detections = self._scan_region(chunks, region_x, region_z, y_min, y_max)
                 all_detections.extend(detections)
                 scanned_regions += 1

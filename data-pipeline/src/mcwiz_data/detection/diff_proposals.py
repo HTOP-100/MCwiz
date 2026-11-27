@@ -22,7 +22,7 @@ from scipy.spatial import cKDTree
 
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.dataset.voxel_dataset import CATEGORY_TO_IDX
-from mcwiz_data.detection.bev_features import BEVFeatureExtractor
+from mcwiz_data.detection.bev_features import CURRENT_FEATURE_VERSION, BEVFeatureExtractor
 from mcwiz_data.detection.bev_scanner import (
     CHUNKS_PER_REGION,
     REGION_SIZE,
@@ -59,6 +59,11 @@ RAW_MASK_REGION_INDEX_ENTRY = ">B3xiiiiqq"
 RAW_MASK_REGION_INDEX_ORDER = "local_cx * 32 + local_cz"
 RAW_DIFF_BIT_ORDER = "(y_index * 512 + z) * 512 + x"
 CONTEXTUAL_PART_FORMAT = "mcwiz_contextual_component_part_v1"
+# Raise when the rules of `filter_contextual_raw_mask_region` change, so that checkpoints made
+# under the old rules are not resumed. 2: dripleaf stems are no trunks; an ancient city block
+# where the clean world holds sculk is no build evidence; ores and coral are no build evidence.
+# 3: coral far from every reef of the clean world is build evidence again.
+CONTEXTUAL_FILTER_RULES = 3
 CONTEXTUAL_WORK_DIR = "_contextual_work"
 CONTEXTUAL_PART_DIR = "parts"
 STATS_MODE_BASIC = "basic"
@@ -117,7 +122,6 @@ SCULK_NOISE_BLOCKS = {
     "sculk",
     "sculk_vein",
     "sculk_sensor",
-    "calibrated_sculk_sensor",
     "sculk_catalyst",
     "sculk_shrieker",
 }
@@ -163,6 +167,25 @@ NATURAL_TREE_WOOD_SUFFIXES = (
     "_stem",
     "_hyphae",
 )
+# Named like a trunk, but a plant of lush caves. A trunk far below the surface is build evidence;
+# this one grows there by itself, at other places in every generation.
+NON_TREE_STEM_BASES = {"big_dripleaf_stem"}
+# The generator scatters sculk patches over an ancient city and swaps these city blocks for sculk,
+# at other places in every generation. `smooth_basalt` is the shell of a geode a patch ran into.
+SCULK_PATCH_HOSTS = {
+    "deepslate_bricks", "cracked_deepslate_bricks", "deepslate_tiles", "cracked_deepslate_tiles",
+    "cobbled_deepslate", "polished_deepslate", "smooth_basalt",
+}
+# Generated blocks whose names hold a build evidence token by coincidence: `redstone` in the
+# redstone ores, `wall` in the coral wall fans. Ore blobs and coral reefs come out differently in
+# every generation.
+NATURAL_NAME_SUFFIXES_WITHOUT_EVIDENCE = ("_ore",)
+NATURAL_NAME_TOKENS_WITHOUT_EVIDENCE = ("coral",)
+# A reef grows in the same waters in every generation, though not at the same blocks: in three reef
+# regions of PepeLand 9 all 34544 changed coral voxels lie within 16 columns of coral of the clean
+# world, 99% of them within 4. Coral with none of the clean world's coral this near was set there by
+# a player, in a pond, an aquarium, or a fountain, and is build evidence (`build_player_coral_mask`).
+REEF_CONTEXT_RADIUS = 16
 LANDSCAPE_MATERIAL_BASES = {
     "grass_block",
     "dirt",
@@ -510,6 +533,10 @@ def is_structural_build_evidence_name(name: str) -> bool:
         return False
     if is_natural_vegetation_name(name):
         return False
+    if base.endswith(NATURAL_NAME_SUFFIXES_WITHOUT_EVIDENCE):
+        return False
+    if any(token in base for token in NATURAL_NAME_TOKENS_WITHOUT_EVIDENCE):
+        return False
     if is_micro_build_evidence_name(name):
         return False
     if is_stripped_tree_wood_name(name):
@@ -531,12 +558,14 @@ def is_stripped_tree_wood_name(name: str) -> bool:
 
 def is_natural_tree_wood_name(name: str) -> bool:
     base = base_block_name(name)
+    if base in NON_TREE_STEM_BASES:
+        return False
     return not base.startswith("stripped_") and base.endswith(NATURAL_TREE_WOOD_SUFFIXES)
 
 
 def is_natural_vegetation_name(name: str) -> bool:
     base = base_block_name(name)
-    if is_natural_tree_wood_name(name):
+    if is_natural_tree_wood_name(name) or base in NON_TREE_STEM_BASES:
         return True
     return any(token in base for token in NATURAL_VEGETATION_TOKENS)
 
@@ -575,6 +604,23 @@ def ids_matching(palette: BlockPalette, predicate) -> np.ndarray:
 
 def ids_for_base_names(palette: BlockPalette, bases: set[str]) -> np.ndarray:
     return ids_matching(palette, lambda name: base_block_name(name) in bases)
+
+
+def _id_table(ids: np.ndarray) -> np.ndarray:
+    """Lookup table for `_in_ids`. Its last entry is False and stands for every id beyond the table."""
+    ids = np.asarray(ids, dtype=np.int64).ravel()
+    table = np.zeros(int(ids.max()) + 2 if ids.size else 1, dtype=bool)
+    table[ids] = True
+    return table
+
+
+def _in_ids(blocks: np.ndarray, table: np.ndarray) -> np.ndarray:
+    """`np.isin(blocks, ids)` for palette ids, by `_id_table(ids)`.
+
+    Asked one chunk section at a time, `np.isin` is nearly all overhead: it was half the time of
+    the contextual filter.
+    """
+    return table.take(blocks, mode="clip")
 
 
 def _region_section_slices(
@@ -616,11 +662,12 @@ def apply_target_id_reason(
 ) -> None:
     if ids.size == 0:
         return
+    table = _id_table(ids)
     for x_slice, y_slice, z_slice, target in _region_section_slices(target_chunks, source_mask.shape, y_min):
         eligible = eligible_mask[x_slice, y_slice, z_slice] & source_mask[x_slice, y_slice, z_slice]
         if not eligible.any():
             continue
-        matches = np.isin(target, ids)
+        matches = _in_ids(target, table)
         if not matches.any():
             continue
         out = reason_codes[x_slice, y_slice, z_slice]
@@ -639,8 +686,9 @@ def build_target_match_mask(
     matches = np.zeros(shape, dtype=bool)
     if ids.size == 0:
         return matches
+    table = _id_table(ids)
     for x_slice, y_slice, z_slice, target in _region_section_slices(target_chunks, shape, y_min):
-        local = np.isin(target, ids)
+        local = _in_ids(target, table)
         if source_mask is not None:
             local &= source_mask[x_slice, y_slice, z_slice]
         if local.any():
@@ -663,12 +711,13 @@ def apply_trial_chamber_reason(
     world_x0 = region[0] * REGION_SIZE
     world_z0 = region[1] * REGION_SIZE
     code = NOISE_REASON_CODES["trial_chamber_mismatch"]
+    trial_table = _id_table(trial_ids)
 
     for x_slice, y_slice, z_slice, target in _region_section_slices(target_chunks, source_mask.shape, y_min):
         eligible = source_mask[x_slice, y_slice, z_slice] & cave_mask[x_slice, y_slice, z_slice]
         if not eligible.any():
             continue
-        matches = np.isin(target, trial_ids)
+        matches = _in_ids(target, trial_table)
         if not matches.any():
             continue
 
@@ -1783,12 +1832,13 @@ def compute_clean_surface_y(
     surface_ids = ids_matching(palette, is_surface_solid_name)
     if surface_ids.size == 0:
         return surface
+    surface_table = _id_table(surface_ids)
 
     for (cx, cz), sections in clean_chunks.items():
         x0 = cx * SECTION_SIZE
         z0 = cz * SECTION_SIZE
         for section_y, section in sections.items():
-            solid = np.isin(section, surface_ids)
+            solid = _in_ids(section, surface_table)
             if not solid.any():
                 continue
             has_solid = solid.any(axis=1)
@@ -1829,14 +1879,115 @@ def build_build_evidence_mask(
     evidence_ids = ids_matching(palette, predicate)
     if evidence_ids.size == 0:
         return evidence
+    evidence_table = _id_table(evidence_ids)
     for x_slice, y_slice, z_slice, target in _region_section_slices(target_chunks, source_mask.shape, y_min):
         candidate = source_mask[x_slice, y_slice, z_slice]
         if not candidate.any():
             continue
-        matches = np.isin(target, evidence_ids) & candidate
+        matches = _in_ids(target, evidence_table) & candidate
         if matches.any():
             evidence[x_slice, y_slice, z_slice] = matches
     return evidence
+
+
+def build_sculk_exchange_mask(
+    source_mask: np.ndarray,
+    clean_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    target_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    palette: BlockPalette,
+    y_min: int,
+) -> np.ndarray:
+    """Changed voxels holding an ancient city block where the clean world holds sculk.
+
+    That is a sculk patch the generator put elsewhere this time, not something a player laid.
+    """
+    host_mask = build_target_match_mask(
+        source_mask.shape,
+        target_chunks,
+        y_min,
+        ids_for_base_names(palette, SCULK_PATCH_HOSTS),
+        source_mask=source_mask,
+    )
+    if not host_mask.any():
+        return host_mask
+    return build_target_match_mask(
+        source_mask.shape,
+        clean_chunks,
+        y_min,
+        ids_for_base_names(palette, {"sculk"}),
+        source_mask=host_mask,
+    )
+
+
+def is_coral_name(name: str) -> bool:
+    return "coral" in base_block_name(name)
+
+
+def coral_columns(chunks: dict[tuple[int, int], dict[int, np.ndarray]], palette: BlockPalette) -> np.ndarray:
+    """`(512, 512)` bool: the columns of a region that hold coral at any height."""
+    columns = np.zeros((REGION_SIZE, REGION_SIZE), dtype=bool)
+    coral_ids = ids_matching(palette, is_coral_name)
+    if coral_ids.size == 0:
+        return columns
+    table = _id_table(coral_ids)
+    for (cx, cz), sections in chunks.items():
+        for section in sections.values():
+            found = _in_ids(section, table)
+            if found.any():
+                columns[cx * SECTION_SIZE:(cx + 1) * SECTION_SIZE, cz * SECTION_SIZE:(cz + 1) * SECTION_SIZE] |= (
+                    found.any(axis=1)
+                )
+    return columns
+
+
+def build_player_coral_mask(
+    source_mask: np.ndarray,
+    region: tuple[int, int],
+    clean_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    target_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    clean_accessor: RegionBlockAccessor,
+    palette: BlockPalette,
+    y_min: int,
+    radius: int = REEF_CONTEXT_RADIUS,
+) -> np.ndarray:
+    """Changed voxels holding coral where the clean world has no coral within `radius` columns.
+
+    Coral of a reef is no build evidence, coral far from every reef is. The clean world decides
+    where a reef is, at any height and in a square neighbourhood. A neighbouring region is read
+    only when changed coral lies within `radius` columns of the border to it.
+    """
+    coral = build_target_match_mask(
+        source_mask.shape,
+        target_chunks,
+        y_min,
+        ids_matching(palette, is_coral_name),
+        source_mask=source_mask,
+    )
+    if not coral.any():
+        return coral
+    xs, zs = np.nonzero(coral.any(axis=1))
+    everywhere = np.ones(xs.shape, dtype=bool)
+    near_x = {-1: xs < radius, 0: everywhere, 1: xs >= REGION_SIZE - radius}
+    near_z = {-1: zs < radius, 0: everywhere, 1: zs >= REGION_SIZE - radius}
+    source = {-1: slice(REGION_SIZE - radius, REGION_SIZE), 0: slice(0, REGION_SIZE), 1: slice(0, radius)}
+    placed = {
+        -1: slice(0, radius),
+        0: slice(radius, radius + REGION_SIZE),
+        1: slice(radius + REGION_SIZE, 2 * radius + REGION_SIZE),
+    }
+    reef = np.zeros((REGION_SIZE + 2 * radius, REGION_SIZE + 2 * radius), dtype=np.uint8)
+    for dx in (-1, 0, 1):
+        for dz in (-1, 0, 1):
+            if not (near_x[dx] & near_z[dz]).any():
+                continue
+            if dx == 0 and dz == 0:
+                chunks = clean_chunks
+            else:
+                chunks = clean_accessor.region_chunks((region[0] + dx, region[1] + dz))
+            reef[placed[dx], placed[dz]] = coral_columns(chunks, palette)[source[dx], source[dz]]
+    near_reef = ndimage.maximum_filter(reef, size=2 * radius + 1, mode="constant", cval=0)
+    near_reef = near_reef[radius:radius + REGION_SIZE, radius:radius + REGION_SIZE] > 0
+    return coral & ~near_reef[:, None, :]
 
 
 def build_protected_mask(evidence: np.ndarray, radius: int, source_mask: np.ndarray | None = None) -> np.ndarray:
@@ -1962,6 +2113,10 @@ def _fluid_anchor_offsets(radius: int) -> list[tuple[int, int]]:
     return offsets
 
 
+FLUID_ANCHOR_SEARCH_RADIUS = 2
+FLUID_ANCHOR_MAX_UP = 64
+
+
 def has_clean_source_fluid_anchor(
     fluid: str,
     clean_accessor: RegionBlockAccessor,
@@ -1973,8 +2128,8 @@ def has_clean_source_fluid_anchor(
     world_x: int,
     world_y: int,
     world_z: int,
-    search_radius: int = 2,
-    max_up: int = 64,
+    search_radius: int = FLUID_ANCHOR_SEARCH_RADIUS,
+    max_up: int = FLUID_ANCHOR_MAX_UP,
 ) -> bool:
     for dy in range(max_up + 1):
         for dx, dz in _fluid_anchor_offsets(search_radius):
@@ -1991,6 +2146,121 @@ def has_clean_source_fluid_anchor(
                 continue
             return True
     return False
+
+
+def _fluid_anchor_layer_field(
+    fluid: str,
+    clean_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    target_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    palette: BlockPalette,
+    source_mask: np.ndarray,
+    y_min: int,
+    search_radius: int,
+) -> np.ndarray:
+    """Voxels with a fluid anchor in their own Y layer within `search_radius` columns.
+
+    An anchor is what `has_clean_source_fluid_anchor` looks for: a source of the fluid in the clean
+    world that still holds the fluid in the target world and is no changed voxel. Only this region
+    is looked at, so the result is right for voxels at least `search_radius` from its border.
+    """
+    shape = source_mask.shape
+    source_ids = ids_matching(palette, lambda name: fluid_kind(name) == fluid and is_fluid_source_name(name))
+    kind_ids = ids_matching(palette, lambda name: fluid_kind(name) == fluid)
+    anchor = build_target_match_mask(shape, clean_chunks, y_min, source_ids)
+    anchor &= build_target_match_mask(shape, target_chunks, y_min, kind_ids)
+    anchor &= ~source_mask
+    near = np.zeros(shape, dtype=bool)
+    if not anchor.any():
+        return near
+    for dx, dz in _fluid_anchor_offsets(search_radius):
+        to_x = slice(max(0, -dx), shape[0] - max(0, dx))
+        from_x = slice(max(0, dx), shape[0] - max(0, -dx))
+        to_z = slice(max(0, -dz), shape[2] - max(0, dz))
+        from_z = slice(max(0, dz), shape[2] - max(0, -dz))
+        near[to_x, :, to_z] |= anchor[from_x, :, from_z]
+    return near
+
+
+def _set_at_or_above(field: np.ndarray, coords: np.ndarray, max_up: int, batch: int = 16384) -> np.ndarray:
+    """For each `(x, y, z)` row: is `field` set there or up to `max_up` cells higher in that column."""
+    result = np.zeros(len(coords), dtype=bool)
+    height = field.shape[1]
+    for start in range(0, len(coords), batch):
+        part = coords[start:start + batch]
+        columns = field[part[:, 0], :, part[:, 2]]
+        counts = np.zeros((len(part), height + 1), dtype=np.int32)
+        np.cumsum(columns, axis=1, out=counts[:, 1:])
+        rows = np.arange(len(part))
+        top = np.minimum(part[:, 1] + max_up + 1, height)
+        result[start:start + batch] = counts[rows, top] > counts[rows, part[:, 1]]
+    return result
+
+
+def clean_source_fluid_noise_mask(
+    fluid: str,
+    candidates: np.ndarray,
+    clean_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    target_chunks: dict[tuple[int, int], dict[int, np.ndarray]],
+    clean_accessor: RegionBlockAccessor,
+    target_accessor: RegionBlockAccessor,
+    palette: BlockPalette,
+    source_mask: np.ndarray,
+    region: tuple[int, int],
+    y_min: int,
+    vectorized: bool = True,
+) -> np.ndarray:
+    """The candidate voxels for which `has_clean_source_fluid_anchor` holds.
+
+    Asking voxel by voxel costs some 500 block lookups each, which was 70% of the time of the whole
+    contextual filter. So the voxels whose search stays inside the region are answered for all at
+    once, from arrays; only the ones within the search radius of the region border, whose search
+    reaches into a neighbouring region, are still asked one by one.
+    """
+    noise = np.zeros(source_mask.shape, dtype=bool)
+    coords = np.argwhere(candidates)
+    if coords.size == 0:
+        return noise
+    radius = FLUID_ANCHOR_SEARCH_RADIUS
+    top_section = (y_min + source_mask.shape[1] - 1) // SECTION_SIZE
+    # The arrays end where the mask ends; a section above that would be missed.
+    covered = all(
+        section_y <= top_section
+        for chunks in (clean_chunks, target_chunks)
+        for sections in chunks.values()
+        for section_y in sections
+    )
+    if vectorized and covered:
+        inside = (
+            (coords[:, 0] >= radius) & (coords[:, 0] < source_mask.shape[0] - radius)
+            & (coords[:, 2] >= radius) & (coords[:, 2] < source_mask.shape[2] - radius)
+        )
+        inner = coords[inside]
+        if len(inner):
+            near = _fluid_anchor_layer_field(fluid, clean_chunks, target_chunks, palette, source_mask, y_min, radius)
+            hits = inner[_set_at_or_above(near, inner, FLUID_ANCHOR_MAX_UP)]
+            del near
+            noise[hits[:, 0], hits[:, 1], hits[:, 2]] = True
+        coords = coords[~inside]
+    world_x0 = region[0] * REGION_SIZE
+    world_z0 = region[1] * REGION_SIZE
+    for x, y_index, z in coords:
+        x = int(x)
+        y_index = int(y_index)
+        z = int(z)
+        if has_clean_source_fluid_anchor(
+            fluid,
+            clean_accessor,
+            target_accessor,
+            palette,
+            source_mask,
+            region,
+            y_min,
+            world_x0 + x,
+            y_min + y_index,
+            world_z0 + z,
+        ):
+            noise[x, y_index, z] = True
+    return noise
 
 
 def add_noise_example(examples: dict[str, list[dict]], reason: str, world: tuple[int, int, int], block: str) -> None:
@@ -2278,6 +2548,11 @@ def filter_contextual_raw_mask_region(
         air_id,
         predicate=is_structural_build_evidence_name,
     )
+    sculk_exchange_mask = build_sculk_exchange_mask(source_mask, clean_chunks, target_chunks, palette, y_min)
+    structural_build_evidence_mask &= ~sculk_exchange_mask
+    structural_build_evidence_mask |= build_player_coral_mask(
+        source_mask, region, clean_chunks, target_chunks, clean_accessor, palette, y_min,
+    )
     micro_build_evidence_mask = build_build_evidence_mask(
         source_mask,
         target_chunks,
@@ -2365,26 +2640,19 @@ def filter_contextual_raw_mask_region(
         )
         if not fluid_candidates.any():
             continue
-        for x, y_index, z in np.argwhere(fluid_candidates):
-            x = int(x)
-            y_index = int(y_index)
-            z = int(z)
-            world_x = world_x0 + x
-            world_y = y_min + y_index
-            world_z = world_z0 + z
-            if has_clean_source_fluid_anchor(
-                fluid,
-                clean_accessor,
-                target_accessor,
-                palette,
-                source_mask,
-                region,
-                y_min,
-                world_x,
-                world_y,
-                world_z,
-            ):
-                reason_codes[x, y_index, z] = NOISE_REASON_CODES["clean_source_fluid"]
+        fluid_noise = clean_source_fluid_noise_mask(
+            fluid,
+            fluid_candidates,
+            clean_chunks,
+            target_chunks,
+            clean_accessor,
+            target_accessor,
+            palette,
+            source_mask,
+            region,
+            y_min,
+        )
+        reason_codes[fluid_noise] = NOISE_REASON_CODES["clean_source_fluid"]
 
     cave_reason_sources = (
         ("geological_deposit", GEOLOGICAL_CAVE_NOISE_BLOCKS),
@@ -2402,6 +2670,10 @@ def filter_contextual_raw_mask_region(
             NOISE_REASON_CODES[reason],
             cave_unprotected,
         )
+
+    sculk_exchange_noise = sculk_exchange_mask & cave_unprotected & (reason_codes == 0)
+    if sculk_exchange_noise.any():
+        reason_codes[sculk_exchange_noise] = NOISE_REASON_CODES["sculk_spread"]
 
     for code, reason in NOISE_CODE_REASONS.items():
         coords = np.argwhere(reason_codes == code)
@@ -3805,6 +4077,7 @@ def componentize_raw_mask_cache_directory(
         "backend_used": backend_used,
         "stitch": stitch,
         "stats_mode": stats_mode,
+        "filter_rules": CONTEXTUAL_FILTER_RULES,
     }
     settings_key = contextual_settings_key(settings_payload)
 
@@ -4000,6 +4273,7 @@ def componentize_raw_mask_cache_directory(
     config = {
         "format": "mcwiz_diff_proposal_manifest_v1",
         "source": "contextual_raw_mask_cache",
+        "filter_rules": CONTEXTUAL_FILTER_RULES,
         "raw_mask_cache_dir": str(raw_mask_cache_dir),
         "raw_mask_cache_version": manifest.get("cache_version", ""),
         "raw_mask_cache_mode": manifest.get("mode", ""),
@@ -4507,6 +4781,7 @@ def build_reviewed_bev_pair_dataset(
     (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     (output_dir / "config.json").write_text(json.dumps({
         "feature_mode": feature_mode,
+        "feature_version": CURRENT_FEATURE_VERSION,
         "feature_names": feature_names_for_mode(feature_mode),
         "in_channels": len(feature_names_for_mode(feature_mode)),
         "tile_shape": list(tile_shape),

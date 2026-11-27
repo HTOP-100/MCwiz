@@ -226,6 +226,20 @@ def train_bev_detector(
 @click.option("--val-regions-from", type=click.Path(exists=True, path_type=Path), default=None,
               help="Hold out the val_regions of this model config.json (or a JSON list of region names) "
                    "instead of drawing them from --seed. Implies --split-by region")
+@click.option("--hard-negatives/--no-hard-negatives", default=True,
+              help="Train on confirmed false positives: the hard_negative samples and mask of the dataset")
+@click.option("--noise-negatives/--no-noise-negatives", default=False,
+              help="Treat columns that differ from the clean world only by natural noise as negative "
+                   "instead of ignoring them")
+@click.option("--structure-channel/--no-structure-channel", default=False,
+              help="Add the boxes of generated structure pieces as an input channel. Such a model needs "
+                   "the structure index of the world it is run on")
+@click.option("--exclude-sample-tag", "exclude_tags", multiple=True,
+              help="Leave out the samples whose manifest entry carries this tag, e.g. the samples a merged "
+                   "dataset took from another world. Repeatable")
+@click.option("--hard-negative-weight", default=1.0,
+              help="What a confirmed false positive column counts for in the loss. 4 makes it count as much "
+                   "as a positive column does under the default --pos-weight")
 def train_bev_pairs(
     data_dir: Path,
     output_dir: Path,
@@ -242,6 +256,11 @@ def train_bev_pairs(
     norm: str,
     min_proposal_voxels: int,
     val_regions_from: Path | None,
+    hard_negatives: bool,
+    noise_negatives: bool,
+    structure_channel: bool,
+    exclude_tags: tuple[str, ...],
+    hard_negative_weight: float,
 ):
     """Train BEV U-Net from paired clean-vs-target samples."""
     import json
@@ -259,6 +278,11 @@ def train_bev_pairs(
     result = _train(
         min_proposal_voxels=min_proposal_voxels,
         val_regions=val_regions,
+        hard_negatives=hard_negatives,
+        noise_negatives=noise_negatives,
+        structure_channel=structure_channel,
+        exclude_tags=exclude_tags,
+        hard_negative_weight=hard_negative_weight,
         data_dir=data_dir,
         output_dir=output_dir,
         target_mode=target_mode,
@@ -290,6 +314,24 @@ def train_bev_pairs(
 
 
 @main.command()
+@click.argument("data_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--workers", default=4, help="Threads reading the sample files")
+def pack_bev_pairs(data_dir: Path, workers: int):
+    """Copy a BEV pair dataset into uncompressed arrays that training reads directly.
+
+    train-bev-pairs and eval-bev-pairs use <data_dir>/packed when it matches
+    the manifest. Run this again after the dataset was rebuilt.
+    """
+    from mcwiz_data.detection.train_bev_pairs import pack_bev_pair_dataset
+
+    result = pack_bev_pair_dataset(data_dir, workers=workers)
+    click.echo(
+        f"Packed {result['samples']} samples ({', '.join(result['keys'])}) into {result['packed_dir']}: "
+        f"{result['bytes'] / 1e9:.1f} GB in {result['seconds']:.0f}s"
+    )
+
+
+@main.command()
 @click.argument("data_dir", type=click.Path(exists=True, path_type=Path))
 @click.argument("model_dir", type=click.Path(exists=True, path_type=Path))
 @click.option("--region", "regions", multiple=True,
@@ -302,6 +344,12 @@ def train_bev_pairs(
 @click.option("--min-proposal-voxels", default=None, type=int,
               help="Score against labels without proposals smaller than this. "
                    "Defaults to the limit the model was trained with")
+@click.option("--hard-negatives/--no-hard-negatives", default=None,
+              help="Score the hard_negative samples and count their columns as negative. "
+                   "Defaults to what the model was trained with")
+@click.option("--noise-negatives/--no-noise-negatives", default=None,
+              help="Count columns changed only by natural noise as negative. "
+                   "Defaults to what the model was trained with")
 def eval_bev_pairs(
     data_dir: Path,
     model_dir: Path,
@@ -309,6 +357,8 @@ def eval_bev_pairs(
     min_blob_columns: int,
     output: Path | None,
     min_proposal_voxels: int | None,
+    hard_negatives: bool | None,
+    noise_negatives: bool | None,
 ):
     """Report column-level metrics of a BEV model on held-out regions."""
     from mcwiz_data.detection.eval_bev_pairs import evaluate_bev_pairs
@@ -320,11 +370,17 @@ def eval_bev_pairs(
         min_blob_columns=min_blob_columns,
         output_path=output,
         min_proposal_voxels=min_proposal_voxels,
+        hard_negatives=hard_negatives,
+        noise_negatives=noise_negatives,
     )
     scope = "held-out regions" if result["held_out"] else "regions (NOT all held out)"
     click.echo(f"Evaluated {result['samples']} samples from {len(result['regions']) or 'all'} {scope}")
     if result["min_proposal_voxels"]:
         click.echo(f"Proposals under {result['min_proposal_voxels']} voxels are not labelled")
+    click.echo(
+        f"Labels: hard negatives {'on' if result['hard_negatives'] else 'off'}, "
+        f"noise-only columns {'negative' if result['noise_negatives'] else 'ignored'}"
+    )
     click.echo(f"Labelled columns: {result['positive_columns']} positive, {result['negative_columns']} negative")
     for name, values in result["metrics"].items():
         click.echo(
@@ -348,12 +404,141 @@ def eval_bev_pairs(
                 f"  {row['min_columns']:>5}..{upper:<5} {row['tiles']:>6} tiles  precision={row['precision']:.2f} "
                 f"recall={row['recall']:.2f} iou={row['iou']:.2f}"
             )
+    if result["by_y_window"]:
+        click.echo("By Y window (threshold 0.5):")
+        for row in result["by_y_window"]:
+            click.echo(
+                f"  y {row['y_min']:>4}..  {row['tiles']:>6} tiles  precision={row['precision']:.2f} "
+                f"recall={row['recall']:.2f} iou={row['iou']:.2f}"
+            )
     if result["recall_by_proposal_voxels"]:
         click.echo("Columns predicted positive, by size of the proposal that covers them (all proposals):")
         for row in result["recall_by_proposal_voxels"]:
             upper = row["max_voxels"] if row["max_voxels"] is not None else "+"
             click.echo(
                 f"  {row['min_voxels']:>5}..{upper:<5} voxels  {row['columns']:>9} columns  recall={row['recall']:.2f}"
+            )
+    click.echo(f"Report: {result['output_path']}")
+
+
+@main.command()
+@click.argument("target_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("clean_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("proposals_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--model-dir", type=click.Path(exists=True, path_type=Path), required=True,
+              help="Directory containing bev_unet.pt and config.json")
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="palette.json used to decode block IDs into BEV features")
+@click.option("--region", "regions", multiple=True,
+              help="Region to score, e.g. r.-1.-1; can be repeated. Defaults to the regions the model held out")
+@click.option("--structures", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Index written by index-structures; defaults to indexing the target world now")
+@click.option("--reference-dir", type=click.Path(file_okay=False, path_type=Path), default=None,
+              help="Cache for everything that does not depend on the model. Reuse it to score "
+                   "another model on the same regions without reading the clean world again")
+@click.option("--min-proposal-voxels", default=None, type=int,
+              help="Proposals from this size on are the positives. Defaults to the limit the model was trained with")
+@click.option("--min-blob-columns", default=16, help="Smallest group of predicted columns counted as a blob")
+@click.option("--quiet-radius", default=4,
+              help="A proposal column farther than this from every change a player could have made "
+                   "counts as a negative. -1 leaves every proposal column a positive")
+@click.option("--output", "-o", type=click.Path(path_type=Path), default=None,
+              help="Where to write the JSON report (defaults to model_dir/eval_world.json)")
+@click.option("--workers", default=1, help="Parallel processes; each loads its own copy of the model")
+@click.option("--overlap/--no-overlap", default=False,
+              help="Also predict on tile grids shifted by half a tile and keep for every column the answer "
+                   "of the tile that centres it best")
+@click.option("--overlap-gate", default=0.1,
+              help="With --overlap, a shifted tile is only predicted where the unshifted grid gave a column it "
+                   "answers at least this probability. 0 predicts all of them, 3.5 times the work")
+def eval_bev_world(
+    target_world_dir: Path,
+    clean_world_dir: Path,
+    proposals_dir: Path,
+    model_dir: Path,
+    palette: Path,
+    regions: tuple[str, ...],
+    structures: Path | None,
+    reference_dir: Path | None,
+    min_proposal_voxels: int | None,
+    min_blob_columns: int,
+    quiet_radius: int,
+    output: Path | None,
+    workers: int,
+    overlap: bool,
+    overlap_gate: float,
+):
+    """Score a BEV model on every column of whole regions, against the clean world.
+
+    Unlike eval-bev-pairs this needs no dataset: the model input is built from
+    the world, so models with different features or channels can be compared.
+    """
+    from mcwiz_data.detection.eval_bev_world import evaluate_bev_world
+    from mcwiz_data.detection.generated_structures import load_structure_index
+
+    result = evaluate_bev_world(
+        target_world_dir=target_world_dir,
+        clean_world_dir=clean_world_dir,
+        proposals_dir=proposals_dir,
+        model_dir=model_dir,
+        palette_path=palette,
+        regions=regions or None,
+        structures=load_structure_index(structures) if structures else None,
+        reference_dir=reference_dir,
+        min_proposal_voxels=min_proposal_voxels,
+        min_blob_columns=min_blob_columns,
+        quiet_radius=quiet_radius,
+        output_path=output,
+        workers=workers,
+        overlap=overlap,
+        overlap_gate=overlap_gate,
+    )
+    scope = "held-out regions" if result["held_out"] else "regions (NOT all held out)"
+    click.echo(f"Scored {result['model']} on {len(result['regions'])} {scope}")
+    click.echo(f"Positives: columns of diff proposals with at least {max(result['min_proposal_voxels'], 1)} voxels")
+    for name, values in result["metrics"].items():
+        click.echo(
+            f"  {name:<10} precision={values['precision']:.4f} recall={values['recall']:.4f} "
+            f"iou={values['iou']:.4f}  false positive columns={values['fp']}"
+        )
+    click.echo("By Y window (threshold 0.5):")
+    for row in result["by_y_window"]:
+        click.echo(
+            f"  y {row['y_min']:>4}..  precision={row['precision']:.2f} recall={row['recall']:.2f} "
+            f"iou={row['iou']:.2f}  fp={row['fp']:>8}  positives={row['positive_columns']}"
+        )
+    click.echo("Predicted share by column class (threshold 0.5):")
+    for name, values in result["columns"].items():
+        ratio = values["predicted_ratio"]
+        click.echo(
+            f"  {name:<24} {values['predicted']:>9} of {values['columns']:>10}"
+            + (f"  ({ratio:.2%})" if ratio is not None else "")
+        )
+    click.echo("Columns found, by size of the proposal that covers them:")
+    for row in result["recall_by_proposal_voxels"]:
+        upper = row["max_voxels"] if row["max_voxels"] is not None else "+"
+        click.echo(f"  {row['min_voxels']:>5}..{upper:<5} voxels  {row['columns']:>9} columns  recall={row['recall']:.2f}")
+    blobs = result["blobs"]
+    click.echo(
+        f"Blobs of >= {result['min_blob_columns']} columns: {blobs['blobs']}, of which {blobs['false_blobs']} "
+        f"({blobs['false_blob_columns']} columns) hold no change a player could have made"
+    )
+    click.echo("By threshold: false blobs, and columns found in proposals of 128..255 and 256..1023 voxels:")
+    for key, summary in result["by_threshold"].items():
+        found = {row["min_voxels"]: row["recall"] for row in summary["recall_by_proposal_voxels"]}
+        click.echo(
+            f"  {key:<4} false blobs={summary['blobs']['false_blobs']:>5} of {summary['blobs']['blobs']:>5}  "
+            + "  ".join(f"{lower}+: {found[lower]:.2f}" for lower in (128, 256) if lower in found)
+        )
+    if result["structures"]:
+        click.echo("Inside generated structure boxes: negatives marked, and positives found:")
+        for kind, values in result["structures"].items():
+            marked = values["negative_predicted_ratio"]
+            found = values["positive_recall"]
+            click.echo(
+                f"  {kind:<20} marked {values['negative_predicted']:>7} of {values['negative_columns']:>8}"
+                + (f" ({marked:.1%})" if marked is not None else "")
+                + (f"; found {found:.2f} of {values['positive_columns']} positives" if found is not None else "")
             )
     click.echo(f"Report: {result['output_path']}")
 
@@ -417,6 +602,799 @@ def detect_bev(
         gap_tolerance=gap_tolerance,
         max_regions=max_regions,
     )
+
+
+@main.command()
+@click.argument("world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("output_dir", type=click.Path(path_type=Path))
+@click.option("--model-dir", type=click.Path(exists=True, path_type=Path), required=True,
+              help="Directory containing bev_unet.pt and config.json")
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="palette.json used to decode block IDs into BEV features")
+@click.option("--region", "regions", multiple=True,
+              help="Only export this region, e.g. r.4.0. Repeatable")
+@click.option("--held-out-only", is_flag=True,
+              help="Only export the regions the model did not train on")
+@click.option("--threshold", default=0.5, help="Built-area probability threshold")
+@click.option("--min-area", default=16, help="Minimum X/Z component area in columns")
+@click.option("--max-component-x", default=128, help="Cut components wider than this into pieces")
+@click.option("--max-component-z", default=128, help="Cut components longer than this into pieces")
+@click.option("--id-prefix", default=None,
+              help="Prefix of the proposal ids; defaults to bev-<model directory name>")
+@click.option("--resume", is_flag=True, help="Keep the region files an earlier run already wrote")
+@click.option("--workers", default=1, help="Parallel processes; each loads its own copy of the model")
+@click.option("--structures", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Index written by index-structures. Only read for a model with a structure channel; "
+                   "defaults to indexing the world now")
+@click.option("--overlap/--no-overlap", default=False,
+              help="Also predict on tile grids shifted by half a tile and keep for every column the answer "
+                   "of the tile that centres it best: fewer false blobs along tile edges")
+@click.option("--overlap-gate", default=0.1,
+              help="With --overlap, a shifted tile is only predicted where the unshifted grid gave a column it "
+                   "answers at least this probability. 0 predicts all of them, 3.5 times the work")
+def export_bev_proposals(
+    world_dir: Path,
+    output_dir: Path,
+    model_dir: Path,
+    palette: Path,
+    regions: tuple[str, ...],
+    held_out_only: bool,
+    threshold: float,
+    min_area: int,
+    max_component_x: int,
+    max_component_z: int,
+    id_prefix: str | None,
+    resume: bool,
+    workers: int,
+    structures: Path | None,
+    overlap: bool,
+    overlap_gate: float,
+):
+    """Write the predictions of a BEV model as per-region proposal JSONL.
+
+    The output directory can be served by the Paper plugin as its proposals-dir,
+    so the model output can be looked at in-game through the proposal overlay.
+    """
+    from mcwiz_data.detection.bev_proposals import export_bev_proposals as run_export
+    from mcwiz_data.detection.generated_structures import load_structure_index
+
+    result = run_export(
+        structures=load_structure_index(structures) if structures else None,
+        world_dir=world_dir,
+        model_dir=model_dir,
+        palette_path=palette,
+        output_dir=output_dir,
+        regions=regions or None,
+        held_out_only=held_out_only,
+        threshold=threshold,
+        min_area=min_area,
+        max_component_x=max_component_x,
+        max_component_z=max_component_z,
+        id_prefix=id_prefix,
+        resume=resume,
+        workers=workers,
+        overlap=overlap,
+        overlap_gate=overlap_gate,
+    )
+    click.echo(
+        f"Regions: {result['regions']} ({result['held_out_regions']} held out), "
+        f"{result['regions_with_proposals']} with proposals"
+    )
+    click.echo(
+        f"Predicted columns: {result['predicted_columns']}, of which {result['dropped_small_columns']} "
+        f"dropped in {result['dropped_small_components']} components under {result['min_area']} columns"
+    )
+    click.echo(f"Predicted columns holding no block in their window: {result['columns_without_blocks']}")
+    click.echo(f"Proposals: {result['proposals']}, {result['proposal_voxels']} voxels")
+    click.echo(f"Summary: {Path(result['output_dir']) / 'bev_export.json'}")
+
+
+@main.command()
+@click.argument("palettes", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--output", "-o", type=click.Path(dir_okay=False, path_type=Path), required=True,
+              help="Where to write the vocabulary, a JSON list. Every voxel tile dataset of one model must "
+                   "be built with the same file")
+def build_kind_vocabulary(palettes: tuple[Path, ...], output: Path):
+    """Write the block kind vocabulary of the voxel model from one or more palette files.
+
+    A kind is a block name without its state and its wood, and every air is
+    `air`. A block whose kind is missing from the list reaches the model as
+    `<other>`, so build it from the most complete palettes at hand.
+    """
+    from mcwiz_data.detection.voxel_tiles import build_kind_vocabulary as build_vocabulary
+    from mcwiz_data.detection.voxel_tiles import save_kind_vocabulary
+
+    vocab = build_vocabulary(palettes)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    save_kind_vocabulary(vocab, output)
+    click.echo(f"Kinds: {len(vocab)} from {len(palettes)} palette(s), air and <other> included")
+    click.echo(f"Vocabulary: {output}")
+
+
+@main.command()
+@click.argument("target_world_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("clean_world_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("marks_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("output_dir", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--palette", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+              help="palette.json to start from; blocks it lacks are added while a region loads")
+@click.option("--vocab", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+              help="Kind vocabulary written by build-kind-vocabulary. A model is trained and served with one "
+                   "vocabulary, so every dataset for it must use the same file")
+@click.option("--structures", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="Index of the target world written by index-structures. Without it no structure exchanges "
+                   "are applied, so the blocks of a wreck or ruin that regenerated differently are labelled "
+                   "a player's")
+@click.option("--clean-structures", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="Index of the clean world written by index-structures. When given, non-village structures "
+                   "whose piece layout differs between target and clean (e.g. trial chambers or igloos) are "
+                   "treated as clean-material exchange boxes instead of false player builds")
+@click.option("--proposals-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="Diff proposals, per-region files r.X.Z.jsonl as componentize-raw-mask-cache writes them, "
+                   "e.g. context_components_full_v3. Every tile then also holds the id of the proposal each "
+                   "voxel lies in, for a later head that separates objects")
+@click.option("--region", "regions", multiple=True,
+              help="Only build this region, e.g. r.4.0. Repeatable")
+@click.option("--min-marked-columns", default=8,
+              help="Take a tile when the first stage marked at least this many of its columns in its Y window")
+@click.option("--tag", "tags", multiple=True,
+              help="Tag written on every tile of this run, so that train-voxel --exclude-sample-tag can leave "
+                   "them out, e.g. clean_world for tiles built with the clean world as both worlds. Repeatable")
+@click.option("--allow-missing-clean-chunks", is_flag=True,
+              help="Do not skip tiles whose target chunks are absent from the clean world")
+@click.option("--workers", default=1,
+              help="Parallel processes, one region each. A worker holds two regions in memory, about 2 GB")
+@click.option("--max-tiles-per-region", default=None, type=int,
+              help="Keep at most this many tiles of a region, the first in a fixed order; for quick probes")
+def build_voxel_tiles(
+    target_world_dir: Path,
+    clean_world_dir: Path,
+    marks_dir: Path,
+    output_dir: Path,
+    palette: Path,
+    vocab: Path,
+    structures: Path | None,
+    clean_structures: Path | None,
+    proposals_dir: Path | None,
+    regions: tuple[str, ...],
+    min_marked_columns: int,
+    tags: tuple[str, ...],
+    allow_missing_clean_chunks: bool,
+    workers: int,
+    max_tiles_per_region: int | None,
+):
+    """Write voxel tiles with per-block labels for the tiles a first-stage model marked.
+
+    MARKS_DIR is the output of export-bev-proposals. Every block of a taken
+    tile is labelled natural, generated, or placed by a player, against the
+    clean world. train-voxel trains the second detector stage on the result.
+    """
+    from mcwiz_data.detection.voxel_tiles import build_voxel_tiles as run_build
+
+    result = run_build(
+        target_world_dir=target_world_dir,
+        clean_world_dir=clean_world_dir,
+        marks_dir=marks_dir,
+        output_dir=output_dir,
+        palette_path=palette,
+        vocab=vocab,
+        structures=structures,
+        clean_structures=clean_structures,
+        regions=regions or None,
+        min_marked_columns=min_marked_columns,
+        tags=tags,
+        allow_missing_clean_chunks=allow_missing_clean_chunks,
+        workers=workers,
+        max_tiles_per_region=max_tiles_per_region,
+        proposals_dir=proposals_dir,
+    )
+    click.echo(
+        f"Regions: {result['regions']} built, {result['regions_with_tiles']} with tiles, "
+        f"{result['regions_passed_over']} passed over (no marks, or a world lacks the region)"
+    )
+    capped = result["marked_tiles"] - result["skipped_missing_clean_chunks"] - result["tiles"]
+    click.echo(
+        f"Tiles: {result['tiles']} written of {result['marked_tiles']} marked; skipped "
+        f"{result['skipped_missing_clean_chunks']} lacking clean chunks"
+        + (f" and {capped} over --max-tiles-per-region" if capped else "")
+    )
+    click.echo(
+        f"Core voxels: {result['player_voxels']} player, {result['generated_voxels']} generated, "
+        f"{result['natural_voxels']} natural (air included); {result['solid_voxels']} are not air"
+        + (f"; {result['ignored_voxels']} ignored" if result.get("ignored_voxels") else "")
+    )
+    click.echo(f"Blocks a player took away, labelled natural: {result['removed_voxels']}")
+    if proposals_dir is not None and "instance_voxels" in result:
+        click.echo(
+            f"Voxels with a proposal id: {result['instance_voxels']}; "
+            f"landscape-layer proposals left out: {result.get('skipped_landscape_proposals', 0)}"
+        )
+    click.echo(f"Dataset: {result['output_dir']}")
+
+
+@main.command()
+@click.argument("world_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("structures", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("output_dir", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--palette", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+              help="palette.json to start from; blocks it lacks are added while a region loads")
+@click.option("--vocab", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+              help="Kind vocabulary written by build-kind-vocabulary")
+@click.option("--kind", "kinds", multiple=True,
+              help="Structure kind to sample, e.g. mansion, monument, village. Repeatable; defaults to rare/confusable structures")
+@click.option("--all-kinds", is_flag=True, help="Sample from every structure kind in the index")
+@click.option("--max-tiles-per-kind", default=150, type=int,
+              help="Maximum tiles drawn per structure kind (0 for unlimited)")
+@click.option("--max-tiles-per-region", default=None, type=int,
+              help="Keep at most this many tiles per region")
+@click.option("--min-generated-voxels", default=32, type=int,
+              help="Skip tiles with fewer generated voxels in the core")
+@click.option("--region", "regions", multiple=True, help="Only sample this region, e.g. r.0.0. Repeatable")
+@click.option("--exclude-region", "exclude_regions", multiple=True,
+              help="Skip this region, e.g. held-out validation regions. Repeatable")
+@click.option("--exclude-regions-from", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="Skip every region listed in val_regions of this config.json (or a JSON list of region names)")
+@click.option("--region-prefix", default="",
+              help="Prefix prepended to filenames and manifest region names (e.g. pregen_) to prevent collisions when merging")
+@click.option("--tag", "tags", multiple=True, default=("structure_clean",),
+              help="Tag written on every tile of this run. Repeatable")
+@click.option("--workers", default=1, help="Parallel processes, one region each")
+@click.option("--seed", default=42, help="Random seed for per-kind sampling")
+def build_structure_voxel_tiles(
+    world_dir: Path,
+    structures: Path,
+    output_dir: Path,
+    palette: Path,
+    vocab: Path,
+    kinds: tuple[str, ...],
+    all_kinds: bool,
+    max_tiles_per_kind: int,
+    max_tiles_per_region: int | None,
+    min_generated_voxels: int,
+    regions: tuple[str, ...],
+    exclude_regions: tuple[str, ...],
+    exclude_regions_from: Path | None,
+    region_prefix: str,
+    tags: tuple[str, ...],
+    workers: int,
+    seed: int,
+):
+    """Write clean voxel tiles centered on generated structures of an untouched vanilla world.
+
+    Does not need BEV marks or a second world copy: every voxel is labelled
+    natural or generated, with 0 player voxels. Merge with a target dataset
+    to supply balanced coverage of rare structures (mansions, monuments, igloos,
+    snowy villages, temples, etc.).
+    """
+    import json
+
+    from mcwiz_data.detection.voxel_tiles import (
+        DEFAULT_STRUCTURE_TILE_KINDS,
+        build_structure_voxel_tiles as run_build,
+    )
+
+    excluded = list(exclude_regions)
+    if exclude_regions_from is not None:
+        loaded = json.loads(exclude_regions_from.read_text())
+        listed = loaded.get("val_regions") if isinstance(loaded, dict) else loaded
+        if not listed:
+            raise click.UsageError(f"{exclude_regions_from} lists no regions to exclude")
+        excluded.extend(str(r) for r in listed)
+
+    chosen_kinds = None if all_kinds else (kinds if kinds else DEFAULT_STRUCTURE_TILE_KINDS)
+    result = run_build(
+        world_dir=world_dir,
+        structures=structures,
+        output_dir=output_dir,
+        palette_path=palette,
+        vocab=vocab,
+        kinds=chosen_kinds,
+        max_tiles_per_kind=None if max_tiles_per_kind <= 0 else max_tiles_per_kind,
+        max_tiles_per_region=max_tiles_per_region,
+        min_generated_voxels=min_generated_voxels,
+        regions=regions or None,
+        exclude_regions=excluded or None,
+        region_prefix=region_prefix,
+        tags=tags,
+        workers=workers,
+        seed=seed,
+    )
+    click.echo(
+        f"Regions: {result['regions']} scanned, {result['regions_with_tiles']} with tiles; "
+        f"{result['tiles']} tiles written, {result['generated_voxels']} generated voxels"
+    )
+    for kind, count in (result.get("tiles_by_structure_kind") or {}).items():
+        click.echo(f"  {kind:<20} {count}")
+    click.echo(f"Dataset: {result['output_dir']}")
+
+
+@main.command()
+@click.argument("data_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("output_dir", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--epochs", default=20, help="Training epochs")
+@click.option("--batch-size", default=4, help="Tiles per batch")
+@click.option("--lr", default=1e-3, help="Learning rate")
+@click.option("--base-channels", default=16, help="3D U-Net base channel count")
+@click.option("--embed-dim", default=16, help="Length of the learned vector each block kind is turned into")
+@click.option("--class-weights", nargs=3, type=float, default=(1.0, 1.0, 4.0),
+              help="Loss weights of the classes natural, generated, and player, e.g. --class-weights 1 1 4. "
+                   "A higher player weight makes a missed player block cost more")
+@click.option("--val-regions-from", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="Hold out the val_regions of this model config.json (or a JSON list of region names) "
+                   "instead of drawing them from --seed. The config of the first-stage model keeps its "
+                   "held-out regions out of training here too")
+@click.option("--val-ratio", default=0.15,
+              help="Share of the tiles held out, in whole regions, when --val-regions-from is not given. "
+                   "0 trains on every tile and picks the epoch by the training score")
+@click.option("--seed", default=42, help="Random seed")
+@click.option("--num-workers", default=0,
+              help="DataLoader processes reading the tiles. Inflating a tile takes milliseconds, so a GPU run "
+                   "wants a few; on Windows each one starts by importing torch")
+@click.option("--amp/--no-amp", default=True, help="Mixed precision on the GPU; ignored on the CPU")
+@click.option("--world-y/--no-world-y", "use_world_y", default=True,
+              help="Append 3 vertical world-Y coordinate channels to the block-kind embedding")
+@click.option("--dilated-bottleneck/--no-dilated-bottleneck", default=True,
+              help="Add a residual dilated 3x3x3 conv block at the bottleneck for tile-wide 3D context")
+@click.option("--naturalize-prob", default=0.1, type=float,
+              help="Probability of remapping player block kinds of geometrically strong 3D builds into natural "
+                   "terrain palettes during training (0 disables)")
+@click.option("--generated-dice-weight", default=1.0, type=float,
+              help="Weight of the per-tile Dice term on the generated class (0 disables; 1.0 prevents small "
+                   "surface vanilla structures on terrain from being diluted in CE)")
+@click.option("--structure-oversample-target", default=0, type=int,
+              help="Upsample rare/surface generated structure tiles via WeightedRandomSampler toward this many "
+                   "expected draws per epoch per kind (0 disables)")
+@click.option("--structure-oversample-max-weight", default=15.0, type=float,
+              help="Maximum per-tile sampling weight cap when --structure-oversample-target > 0")
+@click.option("--exclude-sample-tag", "exclude_tags", multiple=True,
+              help="Leave out the tiles whose manifest entry carries this tag, e.g. clean_world. Repeatable")
+@click.option("--max-samples", default=None, type=int,
+              help="Train on a seeded subset of this many tiles, for smoke tests")
+@click.option("--device", default="auto", help="Torch device such as cuda or cpu; auto takes the GPU if there is one")
+def train_voxel(
+    data_dir: Path,
+    output_dir: Path,
+    epochs: int,
+    batch_size: int,
+    lr: float,
+    base_channels: int,
+    embed_dim: int,
+    class_weights: tuple[float, float, float],
+    val_regions_from: Path | None,
+    val_ratio: float,
+    seed: int,
+    num_workers: int,
+    amp: bool,
+    use_world_y: bool,
+    dilated_bottleneck: bool,
+    naturalize_prob: float,
+    generated_dice_weight: float,
+    structure_oversample_target: int,
+    structure_oversample_max_weight: float,
+    exclude_tags: tuple[str, ...],
+    max_samples: int | None,
+    device: str,
+):
+    """Train the voxel model, the second detector stage, on tiles from build-voxel-tiles.
+
+    The weights of the epoch with the best player IoU on the held-out regions
+    are kept.
+    """
+    import json
+
+    from mcwiz_data.detection.train_voxel import train_voxel as _train
+
+    val_regions = None
+    if val_regions_from is not None:
+        loaded = json.loads(val_regions_from.read_text())
+        val_regions = loaded.get("val_regions") if isinstance(loaded, dict) else loaded
+        if not val_regions:
+            raise click.UsageError(f"{val_regions_from} lists no validation regions")
+
+    result = _train(
+        data_dir=data_dir,
+        output_dir=output_dir,
+        epochs=epochs,
+        batch_size=batch_size,
+        lr=lr,
+        base_channels=base_channels,
+        embed_dim=embed_dim,
+        class_weights=class_weights,
+        val_regions=val_regions,
+        val_ratio=val_ratio,
+        seed=seed,
+        device=device,
+        num_workers=num_workers,
+        amp=amp,
+        exclude_tags=exclude_tags,
+        max_samples=max_samples,
+        use_world_y=use_world_y,
+        dilated_bottleneck=dilated_bottleneck,
+        naturalize_prob=naturalize_prob,
+        generated_dice_weight=generated_dice_weight,
+        structure_oversample_target=structure_oversample_target,
+        structure_oversample_max_weight=structure_oversample_max_weight,
+    )
+    if result["final_train_loss"] is not None:
+        click.echo(f"Training complete. Final train loss: {result['final_train_loss']:.4f}")
+    if result["final_val_loss"] is not None:
+        click.echo(f"Final val loss: {result['final_val_loss']:.4f}")
+    click.echo(f"Tiles: {result['train_samples']} train, {result['val_samples']} val")
+    if result["val_regions"]:
+        click.echo(f"Held-out regions ({len(result['val_regions'])}): {', '.join(result['val_regions'])}")
+    best = result["best_metrics"]
+    if best:
+        click.echo(
+            f"Best epoch {result['best_epoch'] + 1} ({result['best_metric']}): "
+            f"player_iou={best['player_iou']:.4f} generated_iou={best['generated_iou']:.4f} loss={best['loss']:.4f}"
+        )
+    click.echo(f"Model saved to: {result['model_path']}")
+
+
+@main.command()
+@click.argument("data_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--model-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), required=True,
+              help="Directory containing voxel_unet.pt and config.json, written by train-voxel")
+@click.option("--region", "regions", multiple=True,
+              help="Region to evaluate on, e.g. r.-1.-1; can be repeated. "
+                   "Defaults to the regions held out during training")
+@click.option("--min-player-voxels", default=3,
+              help="A tile counts as truly built from this many blocks labelled player in its core; "
+                   "with fewer it is one of the first stage's false tiles")
+@click.option("--batch-size", default=4, help="Tiles per batch")
+@click.option("--num-workers", default=0, help="DataLoader processes reading the tiles")
+@click.option("--device", default="auto", help="Torch device such as cuda or cpu; auto takes the GPU if there is one")
+@click.option("--output", "-o", type=click.Path(dir_okay=False, path_type=Path), default=None,
+              help="Where to write the JSON report (defaults to model_dir/eval_voxel_tiles.json)")
+def eval_voxel_tiles(
+    data_dir: Path,
+    model_dir: Path,
+    regions: tuple[str, ...],
+    min_player_voxels: int,
+    batch_size: int,
+    num_workers: int,
+    device: str,
+    output: Path | None,
+):
+    """Report whether the voxel model rejects the first stage's false tiles and keeps the real builds.
+
+    The model keeps a tile when it calls at least k of its blocks player. The
+    report holds the per-tile counts, so other rules can be tried without
+    running the model again.
+    """
+    from mcwiz_data.detection.train_voxel import evaluate_voxel_tiles
+
+    result = evaluate_voxel_tiles(
+        data_dir=data_dir,
+        model_dir=model_dir,
+        regions=regions or None,
+        min_player_voxels=min_player_voxels,
+        batch_size=batch_size,
+        device=device,
+        num_workers=num_workers,
+        output_path=output,
+    )
+
+    def share(value: float | None, count: int | None = None, total: int | None = None) -> str:
+        if value is None:
+            return "-"
+        return f"{value:.3f}" if count is None else f"{value:.3f} ({count}/{total})"
+
+    if result["regions"]:
+        scope = "held-out regions" if result["held_out"] else "regions (NOT all held out)"
+        click.echo(f"Evaluated {result['tiles']} tiles from {len(result['regions'])} {scope}")
+    else:
+        click.echo(f"Evaluated all {result['tiles']} tiles; the model held out no regions")
+    click.echo(
+        f"Tiles with >= {result['min_player_voxels']} player blocks in the core: {result['true_tiles']} true, "
+        f"{result['false_tiles']} false"
+    )
+    rows = result["by_threshold"]
+    if rows:
+        buckets = rows[0]["true_by_build_size"]
+        names = [
+            f"{bucket['min_player_voxels']}..{bucket['max_player_voxels']}"
+            if bucket["max_player_voxels"] is not None else f"{bucket['min_player_voxels']}+"
+            for bucket in buckets
+        ]
+        click.echo(
+            "True tiles by player blocks: "
+            + ", ".join(f"{name}: {bucket['tiles']}" for name, bucket in zip(names, buckets))
+        )
+        click.echo("Kept when the model calls at least k blocks player; true tiles kept also by player blocks:")
+        click.echo(
+            f"  {'k':>3}  {'false rejected':>22}  {'true kept':>22}  "
+            + "  ".join(f"{name:>9}" for name in names)
+        )
+        for row in rows:
+            click.echo(
+                f"  {row['min_predicted_player_voxels']:>3}  "
+                f"{share(row['false_rejected_share'], row['false_rejected'], row['false_tiles']):>22}  "
+                f"{share(row['true_kept_share'], row['true_kept'], row['true_tiles']):>22}  "
+                + "  ".join(f"{share(bucket['kept_share']):>9}" for bucket in row["true_by_build_size"])
+            )
+    voxels = result["voxels"]
+    player = voxels["player"]
+    click.echo(
+        f"Player voxels: precision={player['precision']:.4f} recall={player['recall']:.4f} "
+        f"iou={player['iou']:.4f} ({player['true_voxels']} labelled, {player['predicted_voxels']} predicted, "
+        f"{voxels['scored']} scored)"
+    )
+    called = voxels["generated_called_player_share"]
+    click.echo(
+        f"Generated blocks called player: {voxels['generated_called_player']}"
+        + (f" ({called:.2%})" if called is not None else "")
+    )
+    by_kind = result.get("by_structure_kind") or {}
+    if by_kind:
+        click.echo("By structure kind (voxels inside tiles overlapping each structure):")
+        click.echo(f"  {'kind':<18} {'tiles':>5} {'gen_vox':>9} {'gen->gen':>9} {'gen->pl':>9} {'nat->pl':>8}")
+        for kind, info in by_kind.items():
+            rec = f"{info['generated_recall']:.1%}" if info["generated_recall"] is not None else "-"
+            fp = f"{info['generated_called_player_share']:.1%}" if info["generated_called_player_share"] is not None else "-"
+            click.echo(
+                f"  {kind:<18} {info['tiles']:>5} {info['generated_voxels']:>9} {rec:>9} {fp:>9} {info['natural_called_player']:>8}"
+            )
+    click.echo(f"Report: {result['output_path']}")
+
+
+@main.command()
+@click.argument("world_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("marks_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("output_dir", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--model-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), required=True,
+              help="Directory containing voxel_unet.pt and config.json, written by train-voxel")
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="palette.json used to decode block IDs")
+@click.option("--region", "regions", multiple=True,
+              help="Only this region of the marks directory, e.g. r.4.0. Repeatable")
+@click.option("--min-player-voxels", default=4,
+              help="A first-stage proposal is kept when the voxel model calls at least this many of its blocks "
+                   "a player's; with fewer it is rejected")
+@click.option("--rejected-dir", type=click.Path(file_okay=False, path_type=Path), default=None,
+              help="Also write the rejected proposals here, unchanged, so that they can be looked at in-game")
+@click.option("--batch-size", default=4, help="Tiles per batch")
+@click.option("--device", default="auto", help="Torch device such as cuda or cpu; auto takes the GPU if there is one")
+@click.option("--resume", is_flag=True, help="Keep the region files an earlier run already wrote")
+@click.option("--spillover-rounds", default=4,
+              help="Max BFS tile-boundary spillover rounds across touching 64^3 tile faces/edges (0 disables)")
+@click.option("--seed-rare-blocks/--no-seed-rare-blocks", default=True,
+              help="Also seed 64^3 tiles containing never-generated Overworld blocks (beacon, emerald_block, "
+                   "shulker_box, etc.) even when the first stage missed them")
+@click.option("--anchor/--no-anchor", default=True,
+              help="Require each 3D component to touch a first-stage proposal or contain a rare seed block")
+def export_voxel_proposals(
+    world_dir: Path,
+    marks_dir: Path,
+    output_dir: Path,
+    model_dir: Path,
+    palette: Path,
+    regions: tuple[str, ...],
+    min_player_voxels: int,
+    rejected_dir: Path | None,
+    batch_size: int,
+    device: str,
+    resume: bool,
+    spillover_rounds: int,
+    seed_rare_blocks: bool,
+    anchor: bool,
+):
+    """Run the voxel model over a world seeded by MARKS_DIR and export 3D player proposals.
+
+    MARKS_DIR is the output of export-bev-proposals. The voxel model evaluates
+    all seeded 64^3 tiles (plus adjacent tiles reached by boundary spillover and
+    tiles containing rare player-only blocks) and writes 26-connected 3D player
+    components in the per-region proposal format served by the Paper plugin.
+    """
+    from mcwiz_data.detection.voxel_proposals import export_voxel_proposals as run_export
+
+    result = run_export(
+        world_dir=world_dir,
+        marks_dir=marks_dir,
+        model_dir=model_dir,
+        palette_path=palette,
+        output_dir=output_dir,
+        regions=regions or None,
+        min_player_voxels=min_player_voxels,
+        rejected_dir=rejected_dir,
+        batch_size=batch_size,
+        device=device,
+        resume=resume,
+        spillover_rounds=spillover_rounds,
+        seed_rare_blocks=seed_rare_blocks,
+        anchor=anchor,
+    )
+    click.echo(json_summary(result))
+
+
+def json_summary(result: dict) -> str:
+    """The scalar entries of a result dict, one per line, for commands whose result has no fixed shape yet."""
+    return "\n".join(f"{key}: {value}" for key, value in result.items() if not isinstance(value, (dict, list)))
+
+
+
+@main.command()
+@click.argument("world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("output", type=click.Path(path_type=Path))
+@click.option("--workers", default=4, help="Parallel processes")
+def index_structures(world_dir: Path, output: Path, workers: int):
+    """List the structures the world generator placed, with the box of every piece.
+
+    The record comes from the chunk NBT of the world itself, so no seed is needed.
+    A world captured by a client-side downloader does not have it.
+    """
+    from collections import Counter
+
+    from mcwiz_data.detection.generated_structures import (
+        index_world_structures,
+        save_structure_index,
+        structure_kind,
+    )
+
+    structures = index_world_structures(world_dir, workers=workers)
+    save_structure_index(structures, output, world_dir)
+    counts = Counter(structure_kind(structure["id"]) for structure in structures)
+    click.echo(f"Structures: {len(structures)}")
+    for kind, count in counts.most_common():
+        click.echo(f"  {kind:<20} {count}")
+    click.echo(f"Index: {output}")
+
+
+@main.command()
+@click.argument("proposals_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("target_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("clean_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("output_dir", type=click.Path(path_type=Path))
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="palette.json used to decode block IDs")
+@click.option("--structures", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Index written by index-structures; defaults to indexing the target world now")
+@click.option("--removed-dir", type=click.Path(path_type=Path), default=None,
+              help="Also write what was removed, as proposals, to look at it in-game")
+@click.option("--region", "regions", multiple=True, help="Only filter this region, e.g. r.3.1. Repeatable")
+@click.option("--max-changed-voxels", default=4,
+              help="A piece with at most this many changed blocks still counts as generated")
+@click.option("--max-changed-ratio", default=0.02,
+              help="...or with at most this share of its generated blocks changed")
+@click.option("--min-columns", default=16,
+              help="Drop what is left of a trimmed proposal below this size, unless it holds a real change")
+@click.option("--drop-unchanged", is_flag=True,
+              help="Also remove proposals that hold no change a player could have made, structure or not")
+@click.option("--workers", default=2, help="Parallel processes; each holds two regions in memory")
+def filter_generated_structures(
+    proposals_dir: Path,
+    target_world_dir: Path,
+    clean_world_dir: Path,
+    output_dir: Path,
+    palette: Path,
+    structures: Path | None,
+    removed_dir: Path | None,
+    regions: tuple[str, ...],
+    max_changed_voxels: int,
+    max_changed_ratio: float,
+    min_columns: int,
+    drop_unchanged: bool,
+    workers: int,
+):
+    """Copy a proposal directory without the generated structures nobody touched.
+
+    A column is removed only if it lies in the box of a generated piece that
+    still matches the clean world and holds no change a player could have made.
+    With --drop-unchanged a whole proposal goes too when none of its columns
+    holds such a change. That rule cannot see a build made only of sand, gravel,
+    ice, snow, plants, or fluids.
+    """
+    from mcwiz_data.detection.generated_structures import (
+        filter_generated_structures as run_filter,
+        load_structure_index,
+    )
+
+    result = run_filter(
+        proposals_dir=proposals_dir,
+        target_world_dir=target_world_dir,
+        clean_world_dir=clean_world_dir,
+        output_dir=output_dir,
+        palette_path=palette,
+        structures=load_structure_index(structures) if structures else None,
+        removed_dir=removed_dir,
+        regions=regions or None,
+        max_changed_voxels=max_changed_voxels,
+        max_changed_ratio=max_changed_ratio,
+        min_columns=min_columns,
+        drop_unchanged=drop_unchanged,
+        workers=workers,
+    )
+    click.echo(f"Regions: {result['regions']}, of which {result['regions_filtered']} were compared with the clean world")
+    if result["regions_without_clean"]:
+        click.echo(f"Regions left alone for lack of a clean region: {result['regions_without_clean']}")
+    click.echo(
+        f"In those regions: {result['proposals']} proposals, {result['proposals_removed']} removed entirely, "
+        f"{result['proposals_changed']} trimmed; {result['removed_columns']} columns removed"
+    )
+    click.echo(f"Small remainders kept because they hold a real change: {result['kept_small_remainders']}")
+    if result["drop_unchanged"]:
+        click.echo(
+            f"Proposals removed for holding no change a player could have made: {result['proposals_unchanged']} "
+            f"({result['unchanged_columns']} columns)"
+        )
+    for kind, values in result["by_kind"].items():
+        click.echo(
+            f"  {kind:<18} pieces as generated {values['intact_pieces']:>6}, modified {values['modified_pieces']:>5}, "
+            f"columns removed {values['removed_columns']:>8}"
+        )
+    click.echo(f"Summary: {Path(result['output_dir']) / 'structure_filter.json'}")
+
+
+@main.command()
+@click.argument("proposals_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("target_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("clean_world_dir", type=click.Path(exists=True, path_type=Path))
+@click.argument("output_dir", type=click.Path(path_type=Path))
+@click.option("--palette", type=click.Path(exists=True, path_type=Path), required=True,
+              help="palette.json used to decode block IDs")
+@click.option("--region", "regions", multiple=True, help="Only mine this region, e.g. r.3.1. Repeatable")
+@click.option("--protect-radius", default=4,
+              help="Leave out columns within this many blocks of a change a player could have made")
+@click.option("--min-columns", default=8, help="Drop what is mined from one proposal below this size")
+@click.option("--structures", "structures_path", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Index written by index-structures; defaults to indexing the target world now")
+@click.option("--workers", default=2, help="Parallel processes; each holds two regions in memory")
+def mine_hard_negatives(
+    proposals_dir: Path,
+    target_world_dir: Path,
+    clean_world_dir: Path,
+    output_dir: Path,
+    palette: Path,
+    regions: tuple[str, ...],
+    protect_radius: int,
+    min_columns: int,
+    structures_path: Path | None,
+    workers: int,
+):
+    """Write the columns of a model's proposals that no player changed, as hard negatives.
+
+    PROPOSALS_DIR is the unfiltered output of export-bev-proposals. A column is
+    taken when neither it nor a column within --protect-radius holds a change a
+    player could have made, so the rim of a build stays out. Pass OUTPUT_DIR to
+    build-proposal-bev-pairs --hard-negatives-dir. Fields, paths, and drained
+    water count as natural noise and are mined where the model marks them, and
+    so are shipwrecks, ocean ruins, ruined portals, and trail ruins whose own
+    blocks differ from the clean world's copy.
+    """
+    from mcwiz_data.detection.generated_structures import (
+        index_world_structures,
+        load_structure_index,
+        mine_hard_negatives as run_mining,
+    )
+
+    if structures_path is not None:
+        structures = load_structure_index(structures_path)
+    else:
+        click.echo("Indexing the structures of the target world...")
+        structures = index_world_structures(target_world_dir, workers=max(workers, 1))
+    result = run_mining(
+        structures=structures,
+        proposals_dir=proposals_dir,
+        target_world_dir=target_world_dir,
+        clean_world_dir=clean_world_dir,
+        output_dir=output_dir,
+        palette_path=palette,
+        regions=regions or None,
+        protect_radius=protect_radius,
+        min_columns=min_columns,
+        workers=workers,
+    )
+    total = max(result["column_windows"], 1)
+    click.echo(f"Regions: {result['regions']}, of which {result['regions_mined']} were compared with the clean world")
+    click.echo(
+        f"Predicted columns: {result['column_windows']}, of them {result['significant_column_windows']} "
+        f"({result['significant_column_windows'] / total:.1%}) hold a change a player could have made"
+    )
+    click.echo(
+        f"Mined as untouched: {result['quiet_column_windows']} ({result['quiet_column_windows'] / total:.1%}), "
+        f"in {result['proposals_mined']} of {result['proposals']} proposals"
+    )
+    click.echo(f"Summary: {Path(result['output_dir']) / 'hard_negatives.json'}")
 
 
 @main.command()
@@ -1123,6 +2101,21 @@ def build_reviewed_bev_pairs(
               help="Saved training features: target is deployable with detect-bev; paired keeps clean/delta channels")
 @click.option("--allow-missing-clean-chunks", is_flag=True,
               help="Do not skip tiles whose target chunks are absent from the clean world")
+@click.option("--structures", type=click.Path(exists=True, path_type=Path), default=None,
+              help="Index written by index-structures, for the structure mask; "
+                   "defaults to indexing the target world now")
+@click.option("--hard-negatives-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="Proposal files of confirmed false positives, e.g. the --removed-dir of "
+                   "filter-generated-structures --drop-unchanged. Tiles holding them are added as hard negatives")
+@click.option("--min-hard-negative-columns", default=8,
+              help="A tile with at least this many confirmed false positive columns becomes a hard negative")
+@click.option("--quiet-radius", default=4,
+              help="A proposal column farther than this from every change a player could have made "
+                   "is not positive. -1 keeps every proposal column")
+@click.option("--feature-version", type=click.IntRange(2, 3), default=2,
+              help="2: the sixteen channels. 3: those plus one channel per block kind; a model trained on such "
+                   "a dataset reads 81 channels")
+@click.option("--workers", default=1, help="Parallel processes, one region each")
 def build_proposal_bev_pairs(
     clean_world_dir: Path,
     target_world_dir: Path,
@@ -1149,12 +2142,19 @@ def build_proposal_bev_pairs(
     seed: int,
     feature_mode: str,
     allow_missing_clean_chunks: bool,
+    structures: Path | None,
+    hard_negatives_dir: Path | None,
+    min_hard_negative_columns: int,
+    quiet_radius: int,
+    feature_version: int,
+    workers: int,
 ):
     """Build weakly labelled BEV samples from unreviewed contextual diff proposals.
 
     Proposal columns are positive, columns identical in both worlds are
     negative, and every other changed column is excluded from the loss.
     """
+    from mcwiz_data.detection.generated_structures import index_world_structures, load_structure_index
     from mcwiz_data.detection.proposal_bev_pairs import build_proposal_bev_pair_dataset
 
     def parse_region(value: str) -> tuple[int, int]:
@@ -1190,10 +2190,25 @@ def build_proposal_bev_pairs(
         seed=seed,
         feature_mode=feature_mode,
         require_clean_coverage=not allow_missing_clean_chunks,
+        structures=(
+            load_structure_index(structures) if structures
+            else index_world_structures(target_world_dir, workers=max(workers, 1))
+        ),
+        hard_negatives_dir=hard_negatives_dir,
+        min_hard_negative_columns=min_hard_negative_columns,
+        quiet_radius=quiet_radius,
+        feature_version=feature_version,
+        workers=workers,
     )
     click.echo(
         f"Wrote {result['samples']} samples from {result['regions']} regions to {result['output_dir']} "
-        f"({result['positive_samples']} positive, {result['background_samples']} background)"
+        f"({result['positive_samples']} positive, {result['background_samples']} background, "
+        f"{result['hard_negative_samples']} hard negative)"
+    )
+    click.echo(
+        f"Columns: {result['positive_columns']} positive, of which {result['positive_insignificant_columns']} "
+        f"hold no change a player could have made; {result['noise_only_columns']} changed by natural noise only; "
+        f"{result['hard_negative_columns']} confirmed false positives; {result['structure_columns']} in structure boxes"
     )
     click.echo(f"Proposals used: {result['proposals']}; skipped landscape: {result['skipped_landscape']}")
     click.echo(

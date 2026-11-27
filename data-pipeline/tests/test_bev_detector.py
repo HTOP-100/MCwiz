@@ -110,6 +110,149 @@ def test_bev_features_include_functional_and_crafted_channels(tmp_path):
     assert features[functional_idx, 3, 3] > 0
 
 
+def test_feature_version_2_keeps_natural_lookalikes_out_of_build_groups():
+    from mcwiz_data.detection.bev_features import BUILD_GROUPS, _matches_group
+
+    natural = [
+        "bedrock", "copper_ore", "deepslate_copper_ore", "redstone_ore", "deepslate_redstone_ore",
+        "nether_quartz_ore", "raw_copper_block", "raw_iron_block", "raw_gold_block", "smooth_basalt",
+        "moss_carpet", "pale_moss_carpet", "mushroom_stem", "melon_stem", "attached_pumpkin_stem",
+        "big_dripleaf_stem", "brain_coral_wall_fan", "dead_tube_coral_wall_fan", "torchflower",
+    ]
+    for name in natural:
+        assert not any(_matches_group(name, group, 2) for group in BUILD_GROUPS), name
+        # Version 1 is kept as it was, so that models trained on it still get the input they know.
+        assert any(_matches_group(name, group, 1) for group in BUILD_GROUPS), name
+
+    built = [
+        ("red_bed", "functional"), ("chest", "functional"), ("redstone_wire", "redstone"),
+        ("redstone_block", "crafted"), ("cut_copper", "crafted"), ("waxed_copper_block", "crafted"),
+        ("iron_block", "crafted"), ("white_carpet", "crafted"), ("smooth_stone", "processed_stone"),
+        ("quartz_block", "processed_stone"), ("crimson_stem", "wood"), ("cobblestone_wall", "crafted"),
+        ("wall_torch", "light"), ("glass_pane", "glass"),
+    ]
+    for name, group in built:
+        assert _matches_group(name, group, 2), name
+        assert _matches_group(name, group, 1), name
+    # The natural groups are the same in both versions.
+    for version in (1, 2):
+        assert _matches_group("moss_carpet", "vegetation", version)
+        assert _matches_group("melon_stem", "farm", version)
+        assert _matches_group("water", "fluid", version)
+
+
+def test_bev_extractor_follows_the_feature_version_of_a_config():
+    from mcwiz_data.detection.bev_features import BEVFeatureConfig, feature_config_for
+
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    bedrock = palette.get_or_add(BlockState("minecraft:bedrock"))
+    blocks = np.full((4, 8, 4), air, dtype=np.int32)
+    blocks[:, 0, :] = bedrock
+    functional = BEV_FEATURE_NAMES.index("functional_fraction")
+    crafted = BEV_FEATURE_NAMES.index("crafted_fraction")
+
+    # A config without the key was written before versions existed: version 1.
+    assert feature_config_for({}).feature_version == 1
+    assert feature_config_for({"feature_version": 2}).feature_version == 2
+    legacy = BEVFeatureExtractor.from_palette(palette, config=feature_config_for({})).extract(blocks)
+    current = BEVFeatureExtractor.from_palette(palette).extract(blocks)
+
+    assert (legacy[functional] > 0).all() and (legacy[crafted] > 0).all()
+    assert not current[functional].any() and not current[crafted].any()
+    with pytest.raises(ValueError, match="feature_version"):
+        BEVFeatureExtractor.from_palette(palette, config=BEVFeatureConfig(feature_version=99))
+
+
+def test_block_names_split_into_kind_material_and_shape():
+    from mcwiz_data.detection.bev_features import block_kind, block_material_and_shape
+
+    assert block_kind("minecraft:spruce_trapdoor[half=top]") == block_kind("dark_oak_trapdoor") == "wood_trapdoor"
+    assert block_kind("lime_concrete") == block_kind("red_concrete") == "concrete"
+    assert block_kind("stripped_birch_log[axis=y]") == "wood_log"
+    # Only a wood loses its wood and only a dyed block its dye.
+    assert block_kind("warped_wart_block") == "warped_wart_block" and block_kind("red_sand") == "red_sand"
+    cases = {
+        "minecraft:stone_brick_stairs[facing=east]": ("stone_bricks", "stairs"),
+        "deepslate_tile_slab": ("deepslate_tiles", "slab"),
+        "oak_fence_gate": ("wood_planks", "fence"),
+        "birch_wall_sign": ("wood_planks", "sign"),
+        "red_stained_glass_pane": ("stained_glass", "pane"),
+        "cobblestone_wall": ("cobblestone", "wall"),
+        "cobblestone": ("cobblestone", None),
+        "moss_carpet": ("moss_carpet", None),
+        "brain_coral_wall_fan": ("brain_coral_wall_fan", None),
+        "lantern": ("lantern", None),
+    }
+    for name, expected in cases.items():
+        assert block_material_and_shape(name) == expected, name
+
+
+def test_feature_version_3_counts_materials_and_shapes_beside_the_sixteen_channels():
+    from mcwiz_data.detection.bev_features import (
+        BEVFeatureConfig, feature_names_for_version, kind_channels, kind_plane_count,
+    )
+
+    palette = BlockPalette()
+    ids = {name: palette.get_or_add(BlockState(f"minecraft:{name}")) for name in (
+        "air", "stone", "oak_fence", "lantern", "torch", "stone_brick_stairs", "lime_concrete",
+    )}
+    blocks = np.full((4, 8, 4), ids["air"], dtype=np.int32)
+    blocks[1, 0:3, 1] = ids["oak_fence"]            # a lamp post: three fences and a lantern
+    blocks[1, 3, 1] = ids["lantern"]
+    blocks[2, 0, 2] = ids["torch"]                  # a torch by itself
+    blocks[3, 0:2, 3] = ids["stone_brick_stairs"]
+    blocks[0, 0, 0] = ids["lime_concrete"]
+    blocks[0, 1:7, 3] = ids["stone"]
+
+    old = BEVFeatureExtractor.from_palette(palette, config=BEVFeatureConfig(feature_version=2))
+    new = BEVFeatureExtractor.from_palette(palette, config=BEVFeatureConfig(feature_version=3))
+    names = feature_names_for_version(3)
+    assert names[:len(BEV_FEATURE_NAMES)] == BEV_FEATURE_NAMES and new.num_features == len(names) == 91
+    assert old.num_features == len(BEV_FEATURE_NAMES) and old.extract_parts(blocks)[1] is None
+
+    base, counts = new.extract_parts(blocks)
+    assert np.array_equal(base, old.extract(blocks))
+    assert counts.shape == (kind_plane_count(), 4, 4) and counts.dtype == np.uint8
+
+    def plane(name):
+        return counts[names.index(name) - len(BEV_FEATURE_NAMES)]
+
+    # The post and the torch no longer look alike.
+    assert plane("material:wood_planks")[1, 1] == 3 and plane("shape:fence")[1, 1] == 3
+    assert plane("material:lantern")[1, 1] == 1 and plane("material:other")[1, 1] == 0
+    assert plane("material:other")[2, 2] == 1 and counts[:, 2, 2].sum() == 1
+    assert plane("material:stone_bricks")[3, 3] == 2 and plane("shape:stairs")[3, 3] == 2
+    assert plane("material:concrete")[0, 0] == 1 and plane("material:stone")[0, 3] == 6
+    assert counts[:, 2, 0].sum() == 0               # a column of air
+
+    full = new.extract(blocks)
+    assert full.shape == (91, 4, 4) and full.dtype == np.float32
+    assert np.array_equal(full[len(BEV_FEATURE_NAMES):], kind_channels(counts, 8))
+    lantern = full[names.index("material:lantern"), 1, 1]
+    assert lantern == pytest.approx(np.log1p(1) / np.log1p(8)) and kind_channels(np.array([8]), 8)[0] == 1.0
+
+
+def test_feature_extractor_counts_a_block_it_does_not_know_as_solid_and_nothing_else():
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    stone = palette.get_or_add(BlockState("minecraft:stone"))
+    extractor = BEVFeatureExtractor.from_palette(palette)
+    blocks = np.full((2, 4, 2), air, dtype=np.int32)
+    blocks[0, 0, 0] = stone
+    assert extractor.extract(blocks)[BEV_FEATURE_NAMES.index("solid_fraction"), 0, 0] == 0.25
+
+    # A block the palette learned after the extractor was made: callers build the extractor after
+    # loading a region for this reason, and a tile that holds such an id must still not break it.
+    planks = palette.get_or_add(BlockState("minecraft:oak_planks"))
+    blocks[1, 0:2, 1] = planks
+    features = extractor.extract(blocks)
+    assert features[BEV_FEATURE_NAMES.index("solid_fraction"), 1, 1] == 0.5
+    assert features[BEV_FEATURE_NAMES.index("crafted_fraction"), 1, 1] == 0.0
+    fresh = BEVFeatureExtractor.from_palette(palette).extract(blocks)
+    assert fresh[BEV_FEATURE_NAMES.index("crafted_fraction"), 1, 1] == 0.5
+
+
 def test_paste_structure_creates_mask(tmp_path):
     _, ids, _ = make_palette(tmp_path)
     terrain = np.full((16, 16, 16), ids["air"], dtype=np.int32)
@@ -750,6 +893,85 @@ def test_contextual_componentizer_does_not_noise_filter_player_added_fluid_sourc
     assert proposals == []
 
 
+def test_id_table_lookup_matches_isin():
+    from mcwiz_data.detection.diff_proposals import _id_table, _in_ids
+
+    rng = np.random.default_rng(3)
+    blocks = rng.integers(0, 1200, size=(16, 16, 16)).astype(np.int32)
+    for ids in ([], [0], [5, 17, 300], [1199], list(range(0, 1500, 7))):
+        ids = np.asarray(ids, dtype=np.int32)
+        for view in (blocks, blocks[:, 3:9, :], blocks.astype(np.uint16), blocks.astype(np.int64)):
+            found = _in_ids(view, _id_table(ids))
+            assert found.dtype == bool and found.shape == view.shape
+            assert np.array_equal(found, np.isin(view, ids))
+
+
+def test_vectorized_fluid_anchor_matches_asking_voxel_by_voxel(tmp_path):
+    from mcwiz_data.detection.diff_proposals import RegionBlockAccessor, clean_source_fluid_noise_mask
+
+    rng = np.random.default_rng(7)
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    stone = palette.get_or_add(BlockState("minecraft:stone"))
+    still = {"water": palette.get_or_add(BlockState("minecraft:water", {"level": "0"})),
+             "lava": palette.get_or_add(BlockState("minecraft:lava", {"level": "0"}))}
+    flowing = {"water": palette.get_or_add(BlockState("minecraft:water", {"level": "5"})),
+               "lava": palette.get_or_add(BlockState("minecraft:lava", {"level": "3"}))}
+
+    # Six sections from Y -16 up, so that the 64 blocks looked at above a voxel end inside the
+    # volume for some voxels and beyond its top for others. Chunks sit in two corners of the region.
+    y_min, height = -16, 96
+    chunk_keys = [(0, 0), (0, 1), (1, 0), (1, 1), (31, 31)]
+    clean_chunks = {key: {sy: np.full((16, 16, 16), air, dtype=np.int32) for sy in range(-1, 5)} for key in chunk_keys}
+    target_chunks = {key: {sy: section.copy() for sy, section in sections.items()} for key, sections in clean_chunks.items()}
+    source_mask = np.zeros((512, height, 512), dtype=bool)
+
+    def put(count, clean_id, target_id, changed):
+        for _ in range(count):
+            cx, cz = chunk_keys[rng.integers(len(chunk_keys))]
+            sy = int(rng.integers(-1, 5))
+            x, y, z = (int(v) for v in rng.integers(0, 16, size=3))
+            if clean_id is not None:
+                clean_chunks[(cx, cz)][sy][x, y, z] = clean_id
+            target_chunks[(cx, cz)][sy][x, y, z] = target_id
+            source_mask[cx * 16 + x, sy * 16 + y - y_min, cz * 16 + z] = changed
+
+    for fluid in ("water", "lava"):
+        put(40, still[fluid], still[fluid], False)      # an anchor
+        put(15, still[fluid], flowing[fluid], False)    # an anchor too: the same fluid, whatever its level
+        put(15, still[fluid], still[fluid], True)       # a changed voxel is no anchor
+        put(15, flowing[fluid], still[fluid], False)    # no source in the clean world
+        put(15, still[fluid], stone, False)             # no fluid left in the target world
+        put(400, None, flowing[fluid], True)            # the voxels that are asked about
+
+    for name in ("clean", "target"):
+        (tmp_path / name / "region").mkdir(parents=True)
+        (tmp_path / name / "region" / "r.0.0.mca").write_bytes(b"")
+
+    def loader(path, _palette):
+        return clean_chunks if "clean" in str(path) else target_chunks
+
+    clean_accessor = RegionBlockAccessor(tmp_path / "clean", palette, air, loader=loader)
+    target_accessor = RegionBlockAccessor(tmp_path / "target", palette, air, loader=loader)
+    for fluid in ("water", "lava"):
+        candidates = np.zeros_like(source_mask)
+        for (cx, cz), sections in target_chunks.items():
+            for sy, section in sections.items():
+                y0 = sy * 16 - y_min
+                candidates[cx * 16:cx * 16 + 16, y0:y0 + 16, cz * 16:cz * 16 + 16] = section == flowing[fluid]
+        candidates &= source_mask
+        answers = [
+            clean_source_fluid_noise_mask(
+                fluid, candidates, clean_chunks, target_chunks, clean_accessor, target_accessor, palette,
+                source_mask, (0, 0), y_min, vectorized=vectorized,
+            )
+            for vectorized in (True, False)
+        ]
+        assert np.array_equal(answers[0], answers[1])
+        assert 0 < answers[0].sum() < candidates.sum()
+        assert not (answers[0] & ~candidates).any()
+
+
 def test_contextual_componentizer_filters_growth_noise_only_in_cave_context(tmp_path, monkeypatch):
     _, ids, palette_path, clean_world, target_world, clean_section, target_section = make_contextual_componentizer_fixture(tmp_path)
     added = np.zeros((512, 16, 512), dtype=bool)
@@ -849,6 +1071,213 @@ def test_contextual_componentizer_preserves_underground_log_evidence(tmp_path, m
     assert result["proposals"] == 1
     assert "surface_vegetation_noise" not in summary["noise_filter_reasons"]
     assert proposals[0]["included_blocks"] == 1
+
+
+def test_contextual_componentizer_does_not_take_a_dripleaf_stem_for_a_trunk(tmp_path, monkeypatch):
+    palette, ids, palette_path, clean_world, target_world, clean_section, target_section = make_contextual_componentizer_fixture(tmp_path)
+    stem = palette.get_or_add(BlockState("minecraft:big_dripleaf_stem", {"facing": "north"}))
+    clay = palette.get_or_add(BlockState("minecraft:clay"))
+    palette.save(palette_path)
+    added = np.zeros((512, 16, 512), dtype=bool)
+    # A lush cave whose pool lies elsewhere this time: a dripleaf on clay, far below the surface.
+    added[3, 4, 3] = added[3, 3, 3] = added[4, 3, 3] = True
+    target_section[3, 4, 3] = stem
+    target_section[3, 3, 3] = target_section[4, 3, 3] = clay
+
+    result, summary, proposals = run_contextual_componentizer(
+        tmp_path,
+        monkeypatch,
+        added,
+        clean_section,
+        target_section,
+        palette_path,
+        clean_world,
+        target_world,
+    )
+
+    assert result["proposals"] == 0
+    assert proposals == []
+    assert summary["region_summaries"][0]["build_evidence_voxels"] == 0
+
+
+def test_dripleaf_stem_stays_vegetation_without_being_a_trunk():
+    from mcwiz_data.detection.diff_proposals import (
+        is_natural_tree_wood_name,
+        is_natural_vegetation_name,
+        is_structural_build_evidence_name,
+    )
+
+    assert not is_natural_tree_wood_name("big_dripleaf_stem[facing=north]")
+    assert is_natural_vegetation_name("big_dripleaf_stem[facing=north]")
+    assert not is_structural_build_evidence_name("big_dripleaf_stem[facing=north]")
+    for trunk in ("wood_log[axis=y]", "pale_oak_log[axis=y]", "mangrove_wood", "mushroom_stem", "crimson_stem"):
+        assert is_natural_tree_wood_name(trunk), trunk
+
+
+def test_ores_and_coral_are_no_build_evidence_by_their_names():
+    from mcwiz_data.detection.diff_proposals import is_build_evidence_name, is_structural_build_evidence_name
+
+    natural = (
+        "redstone_ore", "deepslate_redstone_ore", "copper_ore", "deepslate_copper_ore",
+        "brain_coral_wall_fan[facing=north]", "dead_fire_coral_wall_fan[facing=east]", "tube_coral_block",
+    )
+    for name in natural:
+        assert not is_build_evidence_name(name), name
+    built = (
+        "redstone_block", "redstone_wire[east=none,north=side,power=0,south=side,west=none]", "redstone_lamp",
+        "cobblestone_wall[east=none,north=low,south=low,up=true,west=none]", "waxed_copper_block",
+        "smooth_basalt", "deepslate_bricks", "polished_deepslate",
+    )
+    for name in built:
+        assert is_structural_build_evidence_name(name), name
+
+
+@pytest.mark.parametrize("key", ["minecraft:deepslate_redstone_ore", "minecraft:brain_coral_wall_fan"])
+def test_contextual_componentizer_ore_or_reef_coral_protects_nothing(tmp_path, monkeypatch, key):
+    palette, ids, palette_path, clean_world, target_world, clean_section, target_section = make_contextual_componentizer_fixture(tmp_path)
+    natural = palette.get_or_add(BlockState(key))
+    clay = palette.get_or_add(BlockState("minecraft:clay"))
+    reef = palette.get_or_add(BlockState("minecraft:tube_coral_block"))
+    palette.save(palette_path)
+    added = np.zeros((512, 16, 512), dtype=bool)
+    added[3, 4, 3] = added[3, 3, 3] = added[4, 3, 3] = True
+    target_section[3, 4, 3] = natural
+    target_section[3, 3, 3] = target_section[4, 3, 3] = clay
+    # The reef of the clean world, twelve columns away and at another height.
+    clean_section[15, 9, 3] = target_section[15, 9, 3] = reef
+
+    result, summary, proposals = run_contextual_componentizer(
+        tmp_path,
+        monkeypatch,
+        added,
+        clean_section,
+        target_section,
+        palette_path,
+        clean_world,
+        target_world,
+    )
+
+    assert result["proposals"] == 0
+    assert proposals == []
+    assert summary["region_summaries"][0]["build_evidence_voxels"] == 0
+
+
+def test_contextual_componentizer_coral_far_from_every_reef_is_evidence(tmp_path, monkeypatch):
+    palette, ids, palette_path, clean_world, target_world, clean_section, target_section = make_contextual_componentizer_fixture(tmp_path)
+    coral = palette.get_or_add(BlockState("minecraft:brain_coral"))
+    clay = palette.get_or_add(BlockState("minecraft:clay"))
+    palette.save(palette_path)
+    added = np.zeros((512, 16, 512), dtype=bool)
+    # A pond somebody dug and decorated: the clean world has no coral anywhere near.
+    added[3, 4, 3] = added[3, 3, 3] = added[4, 3, 3] = True
+    target_section[3, 4, 3] = coral
+    target_section[3, 3, 3] = target_section[4, 3, 3] = clay
+
+    result, summary, proposals = run_contextual_componentizer(
+        tmp_path,
+        monkeypatch,
+        added,
+        clean_section,
+        target_section,
+        palette_path,
+        clean_world,
+        target_world,
+    )
+
+    assert result["proposals"] == 1
+    assert proposals[0]["included_blocks"] == 3
+    assert summary["region_summaries"][0]["hard_build_evidence_voxels"] == 1
+
+
+def test_player_coral_mask_sees_the_reef_of_the_next_region():
+    from mcwiz_data.detection.diff_proposals import build_player_coral_mask, coral_columns
+
+    palette = BlockPalette()
+    air = palette.get_or_add(BlockState("minecraft:air"))
+    coral = palette.get_or_add(BlockState("minecraft:fire_coral_fan"))
+    reef = palette.get_or_add(BlockState("minecraft:horn_coral_block"))
+
+    def section(*cells):
+        blocks = np.full((16, 16, 16), air, dtype=np.int32)
+        for x, y, z in cells:
+            blocks[x, y, z] = reef
+        return blocks
+
+    class Neighbours:
+        def __init__(self, regions):
+            self.regions = regions
+            self.asked = []
+
+        def region_chunks(self, region):
+            self.asked.append(region)
+            return self.regions.get(region, {})
+
+    # Changed coral in three places of region (0, 0): 2 columns from its west border, in its
+    # south-east corner, and in the middle.
+    target = np.full((16, 16, 16), air, dtype=np.int32)
+    target[2, 5, 8] = coral
+    corner = np.full((16, 16, 16), air, dtype=np.int32)
+    corner[15, 5, 15] = coral
+    middle = np.full((16, 16, 16), air, dtype=np.int32)
+    middle[0, 5, 0] = coral
+    target_chunks = {(0, 2): {0: target}, (31, 31): {0: corner}, (16, 16): {0: middle}}
+    source_mask = np.zeros((512, 16, 512), dtype=bool)
+    source_mask[2, 5, 40] = source_mask[511, 5, 511] = source_mask[256, 5, 256] = True
+
+    # The reef of the clean world: 12 columns west of the first, across the border and in another
+    # section; 10 columns from the second, across the corner; none near the third.
+    west = {(31, 2): {3: section((6, 1, 8))}}
+    south_east = {(0, 0): {0: section((9, 0, 9))}}
+    assert coral_columns(west, palette)[502, 40]
+    accessor = Neighbours({(-1, 0): west, (1, 1): south_east})
+    mask = build_player_coral_mask(source_mask, (0, 0), {}, target_chunks, accessor, palette, 0)
+    assert mask.sum() == 1 and mask[256, 5, 256]
+    assert set(accessor.asked) == {(-1, 0), (1, 0), (0, 1), (1, 1)}
+
+    # Without those reefs all three are a player's.
+    mask = build_player_coral_mask(source_mask, (0, 0), {}, target_chunks, Neighbours({}), palette, 0)
+    assert mask.sum() == 3
+    # Coral nowhere near a border asks for no neighbour.
+    accessor = Neighbours({})
+    source_mask[2, 5, 40] = source_mask[511, 5, 511] = False
+    assert build_player_coral_mask(source_mask, (0, 0), {}, target_chunks, accessor, palette, 0).sum() == 1
+    assert accessor.asked == []
+
+
+@pytest.mark.parametrize("clean_key, expected_proposals", [("sculk", 0), ("air", 1), ("stone", 1)])
+def test_contextual_componentizer_city_block_on_clean_sculk_is_no_evidence(
+    tmp_path, monkeypatch, clean_key, expected_proposals,
+):
+    palette, ids, palette_path, clean_world, target_world, clean_section, target_section = make_contextual_componentizer_fixture(tmp_path)
+    bricks = palette.get_or_add(BlockState("minecraft:deepslate_bricks"))
+    palette.save(palette_path)
+    added = np.zeros((512, 16, 512), dtype=bool)
+    # The sculk patch of an ancient city landed elsewhere: bricks where the clean world has sculk,
+    # and sculk next to them where the clean world has nothing.
+    added[3, 4, 3] = added[4, 4, 3] = True
+    clean_section[3, 4, 3] = ids[clean_key]
+    target_section[3, 4, 3] = bricks
+    target_section[4, 4, 3] = ids["sculk"]
+
+    result, summary, proposals = run_contextual_componentizer(
+        tmp_path,
+        monkeypatch,
+        added,
+        clean_section,
+        target_section,
+        palette_path,
+        clean_world,
+        target_world,
+    )
+
+    assert result["proposals"] == expected_proposals
+    reasons = summary["noise_filter_reasons"]
+    if expected_proposals:
+        # Bricks laid in the open or in place of rock are a build, and protect the sculk beside them.
+        assert proposals[0]["included_blocks"] == 2
+        assert "sculk_spread" not in reasons
+    else:
+        assert reasons["sculk_spread"] == 2
 
 
 def test_contextual_componentizer_preserves_stripped_log_surface_evidence(tmp_path, monkeypatch):

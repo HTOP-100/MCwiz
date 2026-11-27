@@ -8,7 +8,7 @@ import numpy as np
 
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.dataset.voxel_dataset import CATEGORY_TO_IDX
-from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES, BEVFeatureExtractor
+from mcwiz_data.detection.bev_features import BEV_FEATURE_NAMES, CURRENT_FEATURE_VERSION, BEVFeatureExtractor
 from mcwiz_data.detection.bev_scanner import (
     REGION_SIZE,
     assemble_tile,
@@ -208,6 +208,7 @@ def build_paired_bev_dataset(
     (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     (output_dir / "config.json").write_text(json.dumps({
         "feature_mode": feature_mode,
+        "feature_version": CURRENT_FEATURE_VERSION,
         "feature_names": feature_names_for_mode(feature_mode),
         "in_channels": len(feature_names_for_mode(feature_mode)),
         "tile_shape": list(tile_shape),

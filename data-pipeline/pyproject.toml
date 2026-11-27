@@ -20,6 +20,11 @@ dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
 ]
+viewer = [
+    "moderngl>=5.8",
+    "glfw>=2.5",
+    "pillow>=10.0",
+]
 
 [project.scripts]
 mcwiz-data = "mcwiz_data.cli:main"
