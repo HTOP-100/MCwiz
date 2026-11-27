@@ -120,7 +120,8 @@ final class CollaborationProtocol {
             out.writeInt(index);
             out.writeInt(offset);
             out.writeInt(length);
-            out.write(bytes, 0, length);
+            // The chunk is the slice [offset, offset + length) of the payload, not its first bytes.
+            out.write(bytes, offset, length);
         });
     }
 
@@ -203,7 +204,8 @@ final class CollaborationProtocol {
             out.writeInt(index);
             out.writeInt(offset);
             out.writeInt(length);
-            out.write(bytes, 0, length);
+            // The chunk is the slice [offset, offset + length) of the payload, not its first bytes.
+            out.write(bytes, offset, length);
         });
     }
 

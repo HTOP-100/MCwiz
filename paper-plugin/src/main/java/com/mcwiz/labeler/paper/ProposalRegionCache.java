@@ -7,6 +7,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -69,45 +70,66 @@ class ProposalRegionCache {
         return count;
     }
 
-    synchronized void loadRegion(RegionKey key, World world, Path jsonlDir) {
-        if (loadedRegions.contains(key)) return;
+    /**
+     * Indexes the proposals of one region file.
+     *
+     * <p>The file is read and parsed without holding the monitor. The server thread calls
+     * {@link #summary} for every mask request, so parsing a file of several megabytes under the
+     * lock froze the server for as long as the parse took.
+     */
+    void loadRegion(RegionKey key, World world, Path jsonlDir) {
+        if (isRegionLoaded(key)) return;
         Path file = jsonlDir.resolve(key.jsonlFileName());
         if (!Files.exists(file)) {
-            loadedRegions.add(key);
+            synchronized (this) {
+                loadedRegions.add(key);
+            }
             return;
         }
 
-        Set<String> ids = new HashSet<>();
-        int count = 0;
+        List<ProposalRecord> records = new ArrayList<>();
         int skipped = 0;
         String firstError = null;
-        try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
-            while (true) {
-                long offset = raf.getFilePointer();
-                String line = raf.readLine();
-                if (line == null) break;
-                line = line.trim();
-                if (line.isEmpty()) continue;
-                try {
-                    ProposalRecord record = parseProposalLine(line, world, file, offset);
-                    if (record != null) {
-                        proposals.put(record.id(), record);
-                        proposalToRegion.put(record.id(), key);
-                        ids.add(record.id());
-                        count++;
-                    }
-                } catch (Exception e) {
-                    skipped++;
-                    if (firstError == null) {
-                        firstError = e.getMessage();
+        try {
+            byte[] data = Files.readAllBytes(file);
+            int start = 0;
+            while (start < data.length) {
+                int end = start;
+                while (end < data.length && data[end] != '\n') end++;
+                // The offset is the byte position of the line, which readProposalRoot seeks to.
+                String line = new String(data, start, end - start, StandardCharsets.UTF_8).trim();
+                if (!line.isEmpty()) {
+                    try {
+                        ProposalRecord record = parseProposalLine(line, world, file, start);
+                        if (record != null) {
+                            records.add(record);
+                        }
+                    } catch (Exception e) {
+                        skipped++;
+                        if (firstError == null) {
+                            firstError = e.getMessage();
+                        }
                     }
                 }
+                start = end + 1;
             }
         } catch (IOException e) {
             logger.warning("Could not read " + file + ": " + e.getMessage());
         }
-        regionProposalIds.put(key, ids);
-        loadedRegions.add(key);
+
+        int count = records.size();
+        synchronized (this) {
+            // Another task may have indexed the same region while this one was parsing.
+            if (loadedRegions.contains(key)) return;
+            Set<String> ids = new HashSet<>();
+            for (ProposalRecord record : records) {
+                proposals.put(record.id(), record);
+                proposalToRegion.put(record.id(), key);
+                ids.add(record.id());
+            }
+            regionProposalIds.put(key, ids);
+            loadedRegions.add(key);
+        }
         logger.info("Indexed region " + key + ": " + count + " proposal summaries");
         if (skipped > 0) {
             logger.warning("Skipped " + skipped + " proposal records in " + file.getFileName()
@@ -297,9 +319,20 @@ class ProposalRegionCache {
     private JsonObject readProposalRoot(ProposalRecord proposal) {
         try (RandomAccessFile raf = new RandomAccessFile(proposal.file().toFile(), "r")) {
             raf.seek(proposal.offset());
-            String line = raf.readLine();
-            if (line == null || line.isBlank()) return null;
-            JsonElement el = JsonParser.parseString(new String(line.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
+            // RandomAccessFile.readLine reads one byte per call, which takes seconds for a large mask.
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(1 << 16);
+            byte[] buffer = new byte[1 << 16];
+            boolean lineEnded = false;
+            int read;
+            while (!lineEnded && (read = raf.read(buffer)) > 0) {
+                int end = 0;
+                while (end < read && buffer[end] != '\n') end++;
+                bytes.write(buffer, 0, end);
+                lineEnded = end < read;
+            }
+            String line = bytes.toString(StandardCharsets.UTF_8).trim();
+            if (line.isEmpty()) return null;
+            JsonElement el = JsonParser.parseString(line);
             return el.isJsonObject() ? el.getAsJsonObject() : null;
         } catch (Exception e) {
             logger.warning("Could not load proposal " + proposal.id() + ": " + e.getMessage());
