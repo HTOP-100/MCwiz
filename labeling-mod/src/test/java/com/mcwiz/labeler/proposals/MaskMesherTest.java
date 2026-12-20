@@ -2,6 +2,8 @@ package com.mcwiz.labeler.proposals;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -70,6 +72,62 @@ class MaskMesherTest {
         assertEquals(2.25f, corners[0]);
         MaskMesher.corners(MaskMesher.NORTH, 1, 0, 0, 1, 1, 0.25f, corners);
         assertEquals(0.75f, corners[2]);
+    }
+
+    @Test
+    void cornersRunCounterClockwiseSeenFromOutside() {
+        // The pipeline culls back faces, so the winding decides which side of a face is drawn. By the right-hand
+        // rule the first two edges of a counter-clockwise quad cross to the outward normal, as for the game's blocks.
+        float[] corners = new float[12];
+        for (int direction = 0; direction < MaskMesher.DIRECTIONS; direction++) {
+            MaskMesher.corners(direction, 4, 1, 2, 3, 7, 0.0f, corners);
+            float[] first = {corners[3] - corners[0], corners[4] - corners[1], corners[5] - corners[2]};
+            float[] second = {corners[6] - corners[3], corners[7] - corners[4], corners[8] - corners[5]};
+            float[] normal = {
+                    first[1] * second[2] - first[2] * second[1],
+                    first[2] * second[0] - first[0] * second[2],
+                    first[0] * second[1] - first[1] * second[0],
+            };
+            int[] step = STEPS[direction];
+            for (int axis = 0; axis < 3; axis++) {
+                assertEquals(step[axis], (int) Math.signum(normal[axis]), "direction " + direction + " axis " + axis);
+            }
+        }
+    }
+
+    @Test
+    void bakedBufferHoldsEveryQuadAsFourWhiteVertices() {
+        MaskMesher.Mesh mesh = MaskMesher.build(3, 5, 7, (x, y, z) -> x == 2 && y == 1 && z == 4, NO_LIMIT);
+        ByteBuffer baked = MaskMesher.bake(mesh, 0.25f);
+
+        assertTrue(baked.isDirect());
+        assertEquals(ByteOrder.nativeOrder(), baked.order());
+        assertEquals(0, baked.position());
+        assertEquals(6 * 4 * MaskMesher.VERTEX_BYTES, baked.remaining());
+
+        float[] corners = new float[12];
+        int vertex = 0;
+        for (int direction = 0; direction < MaskMesher.DIRECTIONS; direction++) {
+            int[] q = mesh.quads()[direction];
+            MaskMesher.corners(direction, q[0], q[1], q[2], q[3], q[4], 0.25f, corners);
+            for (int corner = 0; corner < 12; corner += 3, vertex++) {
+                int at = vertex * MaskMesher.VERTEX_BYTES;
+                assertEquals(corners[corner], baked.getFloat(at), "direction " + direction);
+                assertEquals(corners[corner + 1], baked.getFloat(at + 4), "direction " + direction);
+                assertEquals(corners[corner + 2], baked.getFloat(at + 8), "direction " + direction);
+                assertEquals(0xFFFFFFFF, baked.getInt(at + 12), "direction " + direction);
+            }
+        }
+        // The up face of the block at (2, 1, 4), pushed a quarter block out.
+        assertEquals(2.25f, baked.getFloat(4 * MaskMesher.VERTEX_BYTES + 4));
+    }
+
+    @Test
+    void bakingAnEmptyMeshGivesAnEmptyBuffer() {
+        MaskMesher.Mesh mesh = MaskMesher.build(3, 5, 7, (x, y, z) -> false, NO_LIMIT);
+
+        assertEquals(0, mesh.quadCount());
+        assertEquals(0, MaskMesher.bake(mesh, 0.25f).remaining());
     }
 
     @Test

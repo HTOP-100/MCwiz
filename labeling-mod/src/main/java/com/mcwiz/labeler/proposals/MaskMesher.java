@@ -1,5 +1,7 @@
 package com.mcwiz.labeler.proposals;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -27,7 +29,10 @@ public final class MaskMesher {
     public static final int EAST = 5;
     public static final int DIRECTIONS = 6;
     public static final int STRIDE = 5;
+    /** Size of one baked vertex: three floats and four colour bytes. */
+    public static final int VERTEX_BYTES = 16;
 
+    private static final int WHITE = 0xFFFFFFFF;
     private static final int AXIS_Y = 0;
     private static final int AXIS_Z = 1;
     private static final int AXIS_X = 2;
@@ -111,19 +116,45 @@ public final class MaskMesher {
     /**
      * Writes the four corners of a quad into {@code out} as x, y, z triples in local mask coordinates.
      * The face is pushed {@code offset} blocks outwards along its normal.
+     *
+     * <p>The corners run counter-clockwise when the face is seen from outside, the order of the game's own block
+     * faces, so a pipeline that culls back faces keeps exactly the faces turned towards the camera.
      */
     public static void corners(int direction, int layer, int u0, int v0, int u1, int v1, float offset, float[] out) {
         boolean positive = (direction & 1) == 1;
         float plane = positive ? layer + 1 + offset : layer - offset;
         switch (direction) {
-            case DOWN -> set(out, u0, plane, v1, u1, plane, v1, u1, plane, v0, u0, plane, v0);
-            case UP -> set(out, u0, plane, v0, u1, plane, v0, u1, plane, v1, u0, plane, v1);
-            case NORTH -> set(out, u1, v0, plane, u1, v1, plane, u0, v1, plane, u0, v0, plane);
-            case SOUTH -> set(out, u0, v0, plane, u0, v1, plane, u1, v1, plane, u1, v0, plane);
-            case WEST -> set(out, plane, v0, u0, plane, v1, u0, plane, v1, u1, plane, v0, u1);
-            case EAST -> set(out, plane, v0, u1, plane, v1, u1, plane, v1, u0, plane, v0, u0);
+            case DOWN -> set(out, u0, plane, v0, u1, plane, v0, u1, plane, v1, u0, plane, v1);
+            case UP -> set(out, u0, plane, v0, u0, plane, v1, u1, plane, v1, u1, plane, v0);
+            case NORTH -> set(out, u0, v0, plane, u0, v1, plane, u1, v1, plane, u1, v0, plane);
+            case SOUTH -> set(out, u0, v0, plane, u1, v0, plane, u1, v1, plane, u0, v1, plane);
+            case WEST -> set(out, plane, v0, u0, plane, v0, u1, plane, v1, u1, plane, v1, u0);
+            case EAST -> set(out, plane, v0, u0, plane, v1, u0, plane, v1, u1, plane, v0, u1);
             default -> throw new IllegalArgumentException("Unknown direction " + direction);
         }
+    }
+
+    /**
+     * Lays the whole mesh out as vertices ready for a vertex buffer: four per quad, each {@link #VERTEX_BYTES}
+     * bytes, three position floats in local mask coordinates followed by an opaque white colour. That is the
+     * game's position-colour vertex format; the colour of the mask is applied when drawing. The buffer is direct
+     * and in native byte order.
+     */
+    public static ByteBuffer bake(Mesh mesh, float offset) {
+        ByteBuffer out = ByteBuffer.allocateDirect(mesh.quadCount() * 4 * VERTEX_BYTES).order(ByteOrder.nativeOrder());
+        float[] corners = new float[12];
+        for (int direction = 0; direction < DIRECTIONS; direction++) {
+            int[] quads = mesh.quads()[direction];
+            for (int i = 0; i < quads.length; i += STRIDE) {
+                corners(direction, quads[i], quads[i + 1], quads[i + 2], quads[i + 3], quads[i + 4], offset, corners);
+                for (int corner = 0; corner < 12; corner += 3) {
+                    out.putFloat(corners[corner]).putFloat(corners[corner + 1]).putFloat(corners[corner + 2]);
+                    out.putInt(WHITE);
+                }
+            }
+        }
+        out.flip();
+        return out;
     }
 
     private static int index(int axis, int layer, int u, int v, int width, int length) {

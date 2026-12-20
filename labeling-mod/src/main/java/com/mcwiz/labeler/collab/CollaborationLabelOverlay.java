@@ -2,6 +2,7 @@ package com.mcwiz.labeler.collab;
 
 import com.mcwiz.labeler.selection.BoundingBoxRenderer;
 import com.mcwiz.labeler.proposals.ProposalMaskClient;
+import com.mcwiz.labeler.proposals.ReplayOverlay;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
@@ -44,7 +45,7 @@ public final class CollaborationLabelOverlay {
     }
 
     public static void render(WorldRenderContext context) {
-        if (labels.isEmpty()) return;
+        if (ReplayOverlay.active() || labels.isEmpty()) return;
 
         Minecraft client = Minecraft.getInstance();
         if (client.player == null) return;

@@ -2,10 +2,13 @@ package com.mcwiz.labeler;
 
 import com.mcwiz.labeler.collab.CollaborationClient;
 import com.mcwiz.labeler.collab.CollaborationCommandHandler;
+import com.mcwiz.labeler.dev.RenderBench;
+import com.mcwiz.labeler.dev.ReplayAutoRender;
 import com.mcwiz.labeler.keybinds.KeybindHandler;
 import com.mcwiz.labeler.proposals.ProposalCommandHandler;
 import com.mcwiz.labeler.proposals.ProposalMaskClient;
 import com.mcwiz.labeler.proposals.ProposalMaskHologramRenderer;
+import com.mcwiz.labeler.proposals.ReplayOverlay;
 import com.mcwiz.labeler.rawmask.RawMaskClient;
 import com.mcwiz.labeler.rawmask.RawMaskCommandHandler;
 import com.mcwiz.labeler.region.RegionBorderOverlay;
@@ -44,9 +47,14 @@ public class MCwizLabelerClient implements ClientModInitializer {
         ProposalCommandHandler.register();
 
         // Detection visualizer
-        WorldRenderEvents.BEFORE_DEBUG_RENDER.register(DetectionRenderer::render);
+        WorldRenderEvents.START_MAIN.register(context -> ReplayOverlay.frame());
+        WorldRenderEvents.BEFORE_DEBUG_RENDER.register(context -> {
+            if (!ReplayOverlay.active()) DetectionRenderer.render(context);
+        });
         WorldRenderEvents.BEFORE_DEBUG_RENDER.register(RegionBorderOverlay::render);
         WorldRenderEvents.END_MAIN.register(ProposalMaskHologramRenderer::render);
+        RenderBench.register();
+        ReplayAutoRender.register();
 
         keyReloadDetections = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.mcwiz-labeler.reload_detections",

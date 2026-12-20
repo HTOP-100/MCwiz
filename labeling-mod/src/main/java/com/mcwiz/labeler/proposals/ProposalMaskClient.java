@@ -24,8 +24,14 @@ import java.util.Optional;
 import java.util.zip.InflaterInputStream;
 
 public final class ProposalMaskClient {
-    private static final int MAX_CLIENT_MASKS = 512;
-    private static final int MAX_CLIENT_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+    /**
+     * What the client keeps. The centre of a large city has over 900 masks within the default radius, so the
+     * limits are set well above that; when one of them is reached, the nearest masks stay ({@link MaskCachePlan}).
+     */
+    private static final int MAX_CLIENT_MASKS = 4096;
+    private static final int MAX_CLIENT_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+    /** A loaded mask gives way to a missing one only if that one is nearer by at least this many blocks. */
+    private static final double REPLACE_MARGIN_BLOCKS = 32.0;
     private static final int MAX_MASK_REQUESTS_PER_TICK = 12;
     private static final int MAX_PENDING_REQUESTS = 128;
     private static final int MAX_MASK_BYTES = 1_048_576;
@@ -40,10 +46,11 @@ public final class ProposalMaskClient {
     private static int revision;
     private static String selectedId = "";
     private static boolean renderLimitReached;
+    private static String renderStats = "";
     private static int cachedBytes;
 
     private static final Map<String, CollaborationLabelOverlay.RemoteLabel> labels = new LinkedHashMap<>();
-    private static final Map<MaskKey, ProposalMask> masks = new LinkedHashMap<>(128, 0.75f, true);
+    private static final Map<MaskKey, ProposalMask> masks = new LinkedHashMap<>();
     private static final Map<MaskKey, Long> requested = new HashMap<>();
     private static final Map<MaskKey, Long> failed = new HashMap<>();
     private static final Map<MaskKey, PendingMask> pending = new HashMap<>();
@@ -56,8 +63,7 @@ public final class ProposalMaskClient {
             return;
         }
         if (!enabled) return;
-        requestNearbyMasks(client.player);
-        evictFarMasks(client.player);
+        updateCache(client.player);
     }
 
     public static void handleLabelIndex(List<CollaborationLabelOverlay.RemoteLabel> newLabels) {
@@ -199,6 +205,7 @@ public final class ProposalMaskClient {
         selectedId = "";
         labels.clear();
         clearCache();
+        ProposalColorAllocator.reset();
     }
 
     public static String statusText() {
@@ -207,7 +214,8 @@ public final class ProposalMaskClient {
         for (ProposalMask mask : masks.values()) {
             included += mask.includedCount();
         }
-        String suffix = renderLimitReached ? " (proposal render limit reached)" : "";
+        String suffix = (renderLimitReached ? " (proposal render limit reached)" : "")
+                + (renderStats.isEmpty() ? "" : " [" + renderStats + "]");
         return "Proposal masks " + (enabled ? "on" : "off")
                 + " style=" + style.name().toLowerCase()
                 + " radius=" + radiusBlocks
@@ -245,8 +253,22 @@ public final class ProposalMaskClient {
         renderLimitReached = reached;
     }
 
+    /** What the renderer did in its last frame, for the status line. */
+    public static void setRenderStats(String stats) {
+        renderStats = stats;
+    }
+
     public static int revision() {
         return revision;
+    }
+
+    public static int loadedCount() {
+        return masks.size();
+    }
+
+    /** Masks asked for or arriving in chunks. */
+    public static int pendingCount() {
+        return requested.size() + pending.size();
     }
 
     public static List<ProposalMask> loadedMasksSnapshot() {
@@ -306,78 +328,84 @@ public final class ProposalMaskClient {
         return null;
     }
 
-    private static void requestNearbyMasks(Player player) {
+    /**
+     * Asks the server for the masks around the player that are not here yet, nearest first, and drops loaded
+     * ones when the cache is full. Which ones is up to {@link MaskCachePlan}.
+     */
+    private static void updateCache(Player player) {
+        Vec3 pos = player.position();
         List<RequestCandidate> candidates = new ArrayList<>();
         for (CollaborationLabelOverlay.RemoteLabel label : labels.values()) {
             if (!label.hasMask() || isRejected(label.reviewStatus()) || isSelectedOrActive(label.id())) continue;
-            if (!isNear(label, player.position(), radiusBlocks)) continue;
+            if (!isNear(label, pos, radiusBlocks)) continue;
             MaskKey key = new MaskKey(label.id(), label.revision());
             if (masks.containsKey(key) || requested.containsKey(key) || pending.containsKey(key)) continue;
             Long failedUntil = failed.get(key);
             if (failedUntil != null && failedUntil > tick) continue;
-            candidates.add(new RequestCandidate(label, distanceSq(label, player.position())));
+            candidates.add(new RequestCandidate(label, distanceSq(label, pos)));
         }
-        if (candidates.isEmpty()) return;
+        int budget = Math.max(0, Math.min(MAX_MASK_REQUESTS_PER_TICK, MAX_PENDING_REQUESTS - requested.size()));
+        boolean overfull = masks.size() > MAX_CLIENT_MASKS || cachedBytes > MAX_CLIENT_UNCOMPRESSED_BYTES;
+        if (!overfull && (candidates.isEmpty() || budget == 0)) return;
         candidates.sort(Comparator.comparingDouble(RequestCandidate::distanceSq));
 
-        int budget = Math.min(MAX_MASK_REQUESTS_PER_TICK, MAX_PENDING_REQUESTS - requested.size());
-        if (budget <= 0) return;
-        List<CollaborationProtocol.ProposalMaskRequest> request = new ArrayList<>(budget);
-        for (RequestCandidate candidate : candidates) {
-            if (request.size() >= budget) break;
+        double[] wantedDistance = new double[candidates.size()];
+        long[] wantedBytes = new long[candidates.size()];
+        for (int i = 0; i < wantedDistance.length; i++) {
+            wantedDistance[i] = Math.sqrt(candidates.get(i).distanceSq());
+            wantedBytes[i] = maxMaskBytes(candidates.get(i).label());
+        }
+        List<ProposalMask> loaded = new ArrayList<>(masks.values());
+        double[] loadedDistance = new double[loaded.size()];
+        long[] loadedBytes = new long[loaded.size()];
+        for (int i = 0; i < loadedDistance.length; i++) {
+            loadedDistance[i] = Math.sqrt(distanceSq(loaded.get(i), pos));
+            loadedBytes[i] = loaded.get(i).uncompressedBytes();
+        }
+        long inFlightBytes = 0;
+        for (MaskKey key : requested.keySet()) {
+            CollaborationLabelOverlay.RemoteLabel label = labels.get(key.id());
+            if (label != null) inFlightBytes += maxMaskBytes(label);
+        }
+        for (PendingMask mask : pending.values()) {
+            inFlightBytes += mask.uncompressedBytes;
+        }
+
+        MaskCachePlan.Plan plan = MaskCachePlan.plan(
+                wantedDistance, wantedBytes, loadedDistance, loadedBytes,
+                requested.size() + pending.size(), inFlightBytes,
+                MAX_CLIENT_MASKS, MAX_CLIENT_UNCOMPRESSED_BYTES, budget, REPLACE_MARGIN_BLOCKS);
+        for (int index : plan.evict()) {
+            ProposalMask mask = loaded.get(index);
+            masks.remove(new MaskKey(mask.id(), mask.revision()));
+            cachedBytes -= mask.uncompressedBytes();
+            revision++;
+        }
+        if (plan.requests() == 0) return;
+        List<CollaborationProtocol.ProposalMaskRequest> request = new ArrayList<>(plan.requests());
+        for (RequestCandidate candidate : candidates.subList(0, plan.requests())) {
             CollaborationLabelOverlay.RemoteLabel label = candidate.label();
-            MaskKey key = new MaskKey(label.id(), label.revision());
-            requested.put(key, tick);
+            requested.put(new MaskKey(label.id(), label.revision()), tick);
             request.add(new CollaborationProtocol.ProposalMaskRequest(label.id(), label.revision()));
         }
         CollaborationClient.requestProposalMasks(request);
     }
 
-    private static void evictFarMasks(Player player) {
-        if (masks.size() <= MAX_CLIENT_MASKS && cachedBytes <= MAX_CLIENT_UNCOMPRESSED_BYTES) return;
-        Vec3 pos = player.position();
-        Iterator<Map.Entry<MaskKey, ProposalMask>> iterator = masks.entrySet().iterator();
-        while ((masks.size() > MAX_CLIENT_MASKS || cachedBytes > MAX_CLIENT_UNCOMPRESSED_BYTES) && iterator.hasNext()) {
-            ProposalMask mask = iterator.next().getValue();
-            if (distanceSq(mask, pos) <= (long) (radiusBlocks + 128) * (radiusBlocks + 128)) continue;
-            cachedBytes -= mask.uncompressedBytes();
-            iterator.remove();
-            revision++;
-        }
-        iterator = masks.entrySet().iterator();
-        while ((masks.size() > MAX_CLIENT_MASKS || cachedBytes > MAX_CLIENT_UNCOMPRESSED_BYTES) && iterator.hasNext()) {
-            ProposalMask mask = iterator.next().getValue();
-            cachedBytes -= mask.uncompressedBytes();
-            iterator.remove();
-            revision++;
-        }
+    /** The most a mask of this label can take in the cache: a bit per block of its box. */
+    private static long maxMaskBytes(CollaborationLabelOverlay.RemoteLabel label) {
+        long blocks = (long) label.width() * label.height() * label.length();
+        return Math.min(MAX_MASK_BYTES, (blocks + 63) / 64 * 8);
     }
 
     private static void applyPendingIfComplete(PendingMask pendingMask) {
         if (!pendingMask.complete()) return;
         pending.remove(pendingMask.key());
         try {
-            byte[] packed = inflate(pendingMask.compressed, pendingMask.uncompressedBytes);
-            BitSet bits = BitSet.valueOf(packed);
+            ProposalMask mask = pendingMask.decode(tick);
             ProposalMask old = masks.remove(pendingMask.key());
             if (old != null) {
                 cachedBytes -= old.uncompressedBytes();
             }
-            ProposalMask mask = new ProposalMask(
-                    pendingMask.key().id(),
-                    pendingMask.key().revision(),
-                    pendingMask.originX,
-                    pendingMask.originY,
-                    pendingMask.originZ,
-                    pendingMask.width,
-                    pendingMask.height,
-                    pendingMask.length,
-                    pendingMask.includedCount,
-                    pendingMask.visualLayer,
-                    pendingMask.category,
-                    pendingMask.uncompressedBytes,
-                    bits,
-                    tick);
             masks.put(pendingMask.key(), mask);
             cachedBytes += pendingMask.uncompressedBytes;
             revision++;
@@ -439,7 +467,7 @@ public final class ProposalMaskClient {
         return "rejected_hard".equals(status) || "rejected_ignore".equals(status);
     }
 
-    private static String normalizeLayer(String layer) {
+    static String normalizeLayer(String layer) {
         if ("landscape".equals(layer)) return "landscape";
         if ("manual".equals(layer)) return "manual";
         return "object";
@@ -474,10 +502,10 @@ public final class ProposalMaskClient {
         private final BitSet bits;
         private long lastSeenTick;
 
-        private ProposalMask(String id, long revision, int originX, int originY, int originZ,
-                             int width, int height, int length, int includedCount,
-                             String visualLayer, String category, int uncompressedBytes,
-                             BitSet bits, long lastSeenTick) {
+        ProposalMask(String id, long revision, int originX, int originY, int originZ,
+                     int width, int height, int length, int includedCount,
+                     String visualLayer, String category, int uncompressedBytes,
+                     BitSet bits, long lastSeenTick) {
             this.id = id;
             this.revision = revision;
             this.originX = originX;
@@ -553,7 +581,7 @@ public final class ProposalMaskClient {
         }
     }
 
-    private static final class PendingMask {
+    static final class PendingMask {
         private final MaskKey key;
         private final int originX;
         private final int originY;
@@ -569,7 +597,7 @@ public final class ProposalMaskClient {
         private final boolean[] received;
         private int receivedChunks;
 
-        private PendingMask(MaskKey key, int originX, int originY, int originZ, int width, int height, int length,
+        PendingMask(MaskKey key, int originX, int originY, int originZ, int width, int height, int length,
                             int includedCount, String visualLayer, String category, int uncompressedBytes,
                             int compressedBytes, int chunkCount) {
             this.key = key;
@@ -591,7 +619,7 @@ public final class ProposalMaskClient {
             return key;
         }
 
-        private boolean receive(int index, int offset, byte[] bytes) {
+        boolean receive(int index, int offset, byte[] bytes) {
             if (index < 0 || index >= received.length || received[index]) return false;
             if (offset < 0 || offset + bytes.length > compressed.length) return false;
             System.arraycopy(bytes, 0, compressed, offset, bytes.length);
@@ -600,7 +628,27 @@ public final class ProposalMaskClient {
             return true;
         }
 
-        private boolean complete() {
+        ProposalMask decode(long seenTick) throws IOException {
+            byte[] packed = inflate(this.compressed, this.uncompressedBytes);
+            BitSet bits = BitSet.valueOf(packed);
+            return new ProposalMask(
+                    this.key().id(),
+                    this.key().revision(),
+                    this.originX,
+                    this.originY,
+                    this.originZ,
+                    this.width,
+                    this.height,
+                    this.length,
+                    this.includedCount,
+                    this.visualLayer,
+                    this.category,
+                    this.uncompressedBytes,
+                    bits,
+                    seenTick);
+        }
+
+        boolean complete() {
             return receivedChunks == received.length;
         }
     }
