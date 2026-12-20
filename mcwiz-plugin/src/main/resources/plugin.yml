@@ -1,0 +1,36 @@
+name: MCwiz
+version: '${version}'
+main: com.mcwiz.bukkit.McwizPlugin
+api-version: '1.18'
+author: MCwiz
+description: Finds what players built in a world and lets you look it up.
+softdepend: [CoreProtect]
+# The runtime of the two models. The server downloads it once, into its libraries folder.
+libraries:
+  - com.microsoft.onnxruntime:onnxruntime:${onnxRuntime}
+commands:
+  mcwiz:
+    description: Look up player builds found by the MCwiz detector.
+    usage: /mcwiz help
+    aliases: [mcw]
+permissions:
+  mcwiz.lookup:
+    description: Look up, inspect, and list builds.
+    default: op
+  mcwiz.teleport:
+    description: Teleport to a build.
+    default: op
+  mcwiz.scan:
+    description: Start, pause, and stop scans.
+    default: op
+  mcwiz.overlay:
+    description: See the builds of the index drawn around you with the MCwiz viewer mod.
+    default: op
+  mcwiz.admin:
+    description: Reload the plugin and change its index.
+    default: op
+    children:
+      mcwiz.lookup: true
+      mcwiz.teleport: true
+      mcwiz.scan: true
+      mcwiz.overlay: true

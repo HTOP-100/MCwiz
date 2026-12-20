@@ -1,0 +1,102 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.mcwiz'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'papermc'
+        url = 'https://repo.papermc.io/repository/maven-public/'
+    }
+    maven {
+        name = 'playpro'
+        url = 'https://maven.playpro.com'
+        content {
+            includeGroup 'net.coreprotect'
+        }
+    }
+}
+
+// The plugin is compiled against the oldest server it supports and for the oldest Java such a
+// server runs on. A class or method newer than this must be reached by name at run time, with a
+// fallback: one jar serves 1.18.2 to 26.x.
+ext {
+    paperApi = '1.18.2-R0.1-SNAPSHOT'
+    sqliteJdbc = '3.45.3.0'
+    // Named in plugin.yml as well: the server fetches it when the plugin first loads.
+    onnxRuntime = '1.32.0'
+}
+
+dependencies {
+    compileOnly "io.papermc.paper:paper-api:${paperApi}"
+    // The server brings its own SQLite driver; the tests bring this one.
+    compileOnly "org.xerial:sqlite-jdbc:${sqliteJdbc}"
+    compileOnly "com.microsoft.onnxruntime:onnxruntime:${onnxRuntime}"
+    // Optional at run time: the oldest CoreProtect with API version 10. Only CoreProtectLog names its classes.
+    compileOnly('net.coreprotect:coreprotect:22.4') {
+        transitive = false
+    }
+
+    testImplementation "io.papermc.paper:paper-api:${paperApi}"
+    testImplementation "org.xerial:sqlite-jdbc:${sqliteJdbc}"
+    testImplementation "com.microsoft.onnxruntime:onnxruntime:${onnxRuntime}"
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+// The index format has one definition, the schema of the Python package; the jar carries a copy.
+processResources {
+    from('../data-pipeline/src/mcwiz_data/data') {
+        include 'index_schema.sql'
+        into 'mcwiz'
+    }
+    filesMatching('plugin.yml') {
+        expand(version: project.version, onnxRuntime: onnxRuntime)
+    }
+    // -PmcwizBundle=<dir> puts a bundle (mcwiz-data export-plugin-bundle) into the jar, so that the
+    // plugin can detect without anything beside it. The parity files stay out.
+    if (project.findProperty('mcwizBundle')) {
+        from(project.findProperty('mcwizBundle')) {
+            include 'bundle.json', '*.onnx', 'block_tables.json'
+            into 'mcwiz/bundle'
+        }
+    }
+}
+
+sourceSets {
+    test {
+        resources {
+            // Fixtures both test suites read, so that the two codecs cannot drift apart unnoticed.
+            srcDir '../data-pipeline/tests/fixtures'
+        }
+    }
+}
+
+test {
+    useJUnitPlatform()
+    // -PmcwizIndex=<file> runs the tests that read a real index.
+    systemProperty 'mcwiz.index', project.findProperty('mcwizIndex') ?: ''
+    // The tests that compare the detector with the Python side on a real region:
+    //   -PmcwizParityBundle=<bundle dir with parity/>  -PmcwizParityIndex=<index of that region by mcwiz-data build-index>
+    systemProperty 'mcwiz.parity.bundle', project.findProperty('mcwizParityBundle') ?: ''
+    systemProperty 'mcwiz.parity.index', project.findProperty('mcwizParityIndex') ?: ''
+    maxHeapSize = '2g'
+    testLogging {
+        showStandardStreams = true
+    }
+}

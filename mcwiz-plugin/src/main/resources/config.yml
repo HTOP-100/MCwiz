@@ -1,0 +1,108 @@
+# MCwiz configuration
+
+# The index file, relative to this folder. The offline indexer (mcwiz-data build-index) writes
+# the same format: stop the server or use /mcwiz reload after replacing the file.
+index-file: index.db
+
+lookup:
+  # Results per page of /mcwiz lookup.
+  page-size: 8
+  # Builds smaller than this are left out unless the command says min:<n>. Small things are
+  # mostly traces: a torch in a cave, a pillar somebody left.
+  default-min-blocks: 32
+  # Radius of /mcwiz near when none is given.
+  near-radius: 64
+
+show:
+  # How long /mcwiz show keeps drawing a build, in seconds.
+  seconds: 30
+  # Particles sent to a player per pulse; a pulse comes twice a second.
+  max-particles: 1500
+  # Only blocks this near to the player are drawn.
+  radius: 48
+
+# The scanner: the detector running inside the server, on a thread of its own. It reads what
+# somebody asks for (/mcwiz scan here), tiles in which blocks changed, the surroundings of players
+# that nobody has read yet, and, on /mcwiz scan world, a whole world from the spawn outwards.
+# Settings here take effect at the next start of the server.
+scan:
+  enabled: true
+  # Worlds to look after; an empty list means every Overworld. The models read worlds from
+  # Y -64 to 320 only, and neither the Nether nor the End.
+  worlds: []
+  # Folder of the models, relative to this one. The bundle the jar carries is unpacked into it
+  # when it is empty; a newer bundle (mcwiz-data export-plugin-bundle) replaces the files.
+  bundle-dir: bundle
+  # A changed tile is read again once nothing has changed in it for this long. Somebody building
+  # keeps changing the same tiles, and reading them once at the end is enough.
+  quiet-seconds: 60
+  # Let isolated edits accumulate longer. At this many notifications in a 64 x 64 stack
+  # the normal quiet period applies. Set batch-threshold to 1 to use it for every edit.
+  batch-threshold: 8
+  small-change-quiet-seconds: 300
+  # Even a busy stack becomes eligible after this long. The server load guard still applies.
+  max-wait-seconds: 900
+  # Processor threads the models may use, and the share of them the scanner takes: 0.5 means it
+  # rests as long as it works. A tile of the second stage costs about 1.4 s of one thread.
+  threads: 1
+  cpu-share: 0.5
+  # Duty cycle of automatic block-change inference, capped by cpu-share. At 0.2 each
+  # second of model work leaves four seconds for other work before the next model run.
+  recheck-cpu-share: 0.2
+  # The scanner waits while the server's average tick takes longer than this (50 ms is a full tick).
+  max-tick-millis: 40
+  # Loaded chunks are read from snapshots the server thread takes, at most this many per tick.
+  snapshots-per-tick: 8
+  # Stop taking snapshots for the tick once this much time has elapsed. A single
+  # snapshot can take longer. The count cap above also applies.
+  snapshot-budget-ms: 1.0
+  # Chunks kept unpacked in memory while scanning, up to 200 KB each.
+  chunk-cache: 700
+  # Read the 64 x 64 areas around players that have never been read: 0 means the one a player
+  # stands in, 1 the nine around, and so on.
+  around-players: true
+  player-radius: 1
+  # Largest radius /mcwiz scan here and /mcwiz scan at accept, in blocks.
+  max-request-radius: 512
+
+# A block log, if the server has one. Only CoreProtect (22.4 or newer) is known so far, and MCwiz
+# works the same without it; the log adds who built what, and changes the server raises no event
+# for. It does not replace scanning: it knows nothing from before it was installed.
+block-log:
+  enabled: true
+  # Ask the log who placed the blocks of each build, in the background: /mcwiz info shows the
+  # builders, and /mcwiz lookup u:<player> finds builds by them.
+  authors: true
+  # Builds smaller or larger than this are not asked about. A lookup returns every change ever
+  # logged in the area of a build, which for a spawn city is a great deal.
+  min-blocks: 16
+  max-blocks: 200000
+  # Pause between two lookups, in milliseconds.
+  rest-millis: 250
+  # Ask the log every poll-seconds what the players who were online changed, and read those
+  # tiles again. This is what catches WorldEdit, if the log records it.
+  follow-changes: true
+  poll-seconds: 60
+  # Other names to ask about besides players, for a plugin that logs under a name of its own.
+  also-users: []
+
+# The overlay: players with the MCwiz viewer mod and the permission mcwiz.overlay see the builds of
+# the index drawn around them, one colour per build. The server tells the mod which builds lie
+# around the player and sends the blocks of each as the mod asks for them.
+overlay:
+  # Off closes the channel; takes effect at the next start of the server. The other settings are
+  # read again by /mcwiz reload.
+  enabled: true
+  # The largest radius around a player that builds are shown within, in blocks. A player can ask
+  # for less in the mod, never for more.
+  max-radius: 256
+  # Builds smaller than this are not shown.
+  min-object-voxels: 4
+  # The most pieces of builds (the part of one build in one 64 x 64 x 64 area) listed to a player
+  # at once, the nearest first. The mod keeps no more than 4096.
+  max-parts: 4096
+  # Pieces sent to one player per tick at most; the rest wait their turn. One is a few KB, 32 KB at most.
+  parts-per-tick: 16
+  # How often the index is checked for changes around each player, in seconds. A player who has
+  # moved 32 blocks gets a new list at once.
+  refresh-seconds: 5
