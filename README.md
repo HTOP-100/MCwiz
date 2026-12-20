@@ -9,6 +9,12 @@
   A two-stage neural detector (2D BEV U-Net + 3D Voxel U-Net) packaged as a Paper server plugin and a Fabric overlay viewer.
 </p>
 
+<p align="center">
+  <img src="assets/showcase.gif" alt="MCwiz detecting player-built structures in Minecraft" width="760">
+  <br>
+  <em>Voxel detections on PepeLand 9 (BEV v7 + 3D Voxel U-Net v6): natural terrain, water, trees, and vanilla structures stay unmasked while player-built structures light up object by object.</em>
+</p>
+
 ---
 
 MCwiz scans Minecraft Overworld chunks and separates **player-built blocks** from **natural terrain** and **vanilla generated structures** (villages, trial chambers, ancient cities, strongholds, shipwrecks, ruined portals, monuments, etc.) — without needing the world seed or a clean reference world at runtime.
