@@ -1,0 +1,60 @@
+// The MCwiz viewer for one range of game versions. The code that does not depend on the game is
+// shared: it is compiled in from ../../common, together with its tests and resources.
+//
+// From 26.1 on the game ships with Mojang's own names and nothing is remapped: the plugin is
+// net.fabricmc.fabric-loom (not fabric-loom), there is no mappings line, mods are plain
+// `implementation` dependencies, and the jar task makes the release jar (there is no remapJar).
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = "${project.mod_version}+${project.minecraft_version}"
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+def common = file('../../common')
+
+sourceSets {
+    main {
+        java.srcDir "${common}/src/main/java"
+        resources.srcDir "${common}/src/main/resources"
+    }
+    test {
+        java.srcDir "${common}/src/test/java"
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+    testImplementation platform("org.junit:junit-bom:5.11.4")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+    useJUnitPlatform()
+    systemProperty 'mcwiz.fixtures', file('../../../data-pipeline/tests/fixtures').absolutePath
+}
+
+processResources {
+    def values = [
+            version             : project.version,
+            minecraft_dependency: project.minecraft_dependency,
+            java_version        : project.java_version
+    ]
+    inputs.properties values
+    filesMatching("fabric.mod.json") {
+        expand values
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = Integer.parseInt(project.java_version)
+    it.options.encoding = 'UTF-8'
+}

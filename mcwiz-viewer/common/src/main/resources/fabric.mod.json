@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "mcwiz-viewer",
+  "version": "${version}",
+  "name": "MCwiz Viewer",
+  "description": "Shows what the MCwiz detector found on a server: the blocks players built, coloured object by object.",
+  "authors": ["Vladyslav Yaskovets", "MCwiz"],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/mcwiz-viewer/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.mcwiz.viewer.fabric.ViewerMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "${minecraft_dependency}",
+    "java": ">=${java_version}",
+    "fabric-api": "*"
+  }
+}
