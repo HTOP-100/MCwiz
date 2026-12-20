@@ -16,6 +16,7 @@ from mcwiz_data.detection.bev_scanner import (
 )
 from mcwiz_data.detection.pregen_plan import read_present_local_chunks, tile_has_missing_clean_coverage
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 PAIRED_FEATURE_MODE = "paired"
@@ -80,8 +81,8 @@ def build_paired_bev_dataset(
     labels = load_label_boxes(labels_path) if labels_path else []
     rng = np.random.default_rng(seed)
 
-    clean_region_dir = clean_world_dir / "region"
-    target_region_dir = target_world_dir / "region"
+    clean_region_dir = overworld_region_dir(clean_world_dir)
+    target_region_dir = overworld_region_dir(target_world_dir)
     target_regions = sorted(target_region_dir.glob("*.mca"))
     common_regions = [r for r in target_regions if (clean_region_dir / r.name).exists()]
     if max_regions is not None:

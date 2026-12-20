@@ -42,6 +42,7 @@ from mcwiz_data.detection.paired_bev import (
 )
 from mcwiz_data.detection.pregen_plan import read_present_local_chunks, tile_has_missing_clean_coverage
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 DIFF_PROPOSAL_FORMAT = "mcwiz_diff_proposal_v1"
@@ -429,7 +430,7 @@ class RegionBlockAccessor:
         max_cached_regions: int | None = 8,
     ):
         self.world_dir = Path(world_dir)
-        self.region_dir = self.world_dir / "region"
+        self.region_dir = overworld_region_dir(self.world_dir)
         self.palette = palette
         self.air_id = air_id
         self.loader = loader
@@ -974,8 +975,8 @@ def generate_raw_diffs(
     palette = BlockPalette.load(palette_path)
     palette.get_or_add(BlockState("minecraft:air"))
 
-    clean_region_dir = clean_world_dir / "region"
-    target_region_dir = target_world_dir / "region"
+    clean_region_dir = overworld_region_dir(clean_world_dir)
+    target_region_dir = overworld_region_dir(target_world_dir)
     target_regions = sorted(target_region_dir.glob("*.mca"))
     common_regions = [r for r in target_regions if (clean_region_dir / r.name).exists()]
     if max_regions is not None:
@@ -1110,8 +1111,8 @@ def generate_diff_proposals(
     palette = BlockPalette.load(palette_path)
     air_id = palette.get_or_add(BlockState("minecraft:air"))
 
-    clean_region_dir = clean_world_dir / "region"
-    target_region_dir = target_world_dir / "region"
+    clean_region_dir = overworld_region_dir(clean_world_dir)
+    target_region_dir = overworld_region_dir(target_world_dir)
     target_regions = sorted(target_region_dir.glob("*.mca"))
     common_regions = [r for r in target_regions if (clean_region_dir / r.name).exists()]
     if max_regions is not None:
@@ -2428,7 +2429,7 @@ def verify_raw_mask_cache_against_target(
 
     palette = BlockPalette.load(palette_path)
     air_id = palette.get_or_add(BlockState("minecraft:air"))
-    target_region_dir = target_world_dir / "region"
+    target_region_dir = overworld_region_dir(target_world_dir)
     region_files = sorted((cache_dir / "regions").glob("r.*.*.mcrmaskregion"))
     if max_regions is not None:
         region_files = region_files[:max_regions]
@@ -3447,7 +3448,7 @@ def _process_contextual_raw_mask_region(args: tuple) -> dict:
 
     step = time.perf_counter()
     trial_context = read_trial_chamber_context(
-        target_world_dir / "region" / f"r.{region[0]}.{region[1]}.mca",
+        overworld_region_dir(target_world_dir) / f"r.{region[0]}.{region[1]}.mca",
         region,
         expand=trial_chamber_expand,
     )
@@ -4692,8 +4693,8 @@ def build_reviewed_bev_pair_dataset(
     air_id = palette.get_or_add(BlockState("minecraft:air"))
     extractor = BEVFeatureExtractor.from_palette(palette)
 
-    clean_region_dir = clean_world_dir / "region"
-    target_region_dir = target_world_dir / "region"
+    clean_region_dir = overworld_region_dir(clean_world_dir)
+    target_region_dir = overworld_region_dir(target_world_dir)
     target_regions = sorted(target_region_dir.glob("*.mca"))
     common_regions = [r for r in target_regions if (clean_region_dir / r.name).exists()]
     if max_regions is not None:

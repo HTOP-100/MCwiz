@@ -13,6 +13,7 @@ import torch
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.model import TerrainAutoencoder
 from mcwiz_data.detection.terrain_sampler import SECTION_SIZE, CHUNKS_PER_REGION
+from mcwiz_data.io.anvil import overworld_region_dir, palette_entry_state
 
 
 def merge_detections(detections: list[dict], gap_tolerance: int = 3) -> list[dict]:
@@ -156,7 +157,7 @@ class WorldScanner:
 
     def scan_world(self, world_dir: str | Path, output_path: str | Path, gap_tolerance: int = 5) -> list[dict]:
         world_dir = Path(world_dir)
-        region_dir = world_dir / "region"
+        region_dir = overworld_region_dir(world_dir)
         region_files = sorted(region_dir.glob("*.mca"))
 
         print(f"Scanning {len(region_files)} regions... (Ctrl+C to stop and save partial results)")
@@ -262,15 +263,7 @@ class WorldScanner:
             if not palette_nbt:
                 continue
 
-            local_palette = []
-            for entry in palette_nbt:
-                name = str(entry.get("Name", "minecraft:air"))
-                props = {}
-                if "Properties" in entry:
-                    for k, v in entry["Properties"].items():
-                        props[k] = str(v)
-                bs = BlockState(name=name, properties=props)
-                local_palette.append(self.palette.get_or_add(bs))
+            local_palette = [self.palette.get_or_add(palette_entry_state(entry)) for entry in palette_nbt]
 
             if len(local_palette) == 1:
                 blocks = np.full((16, 16, 16), local_palette[0], dtype=np.int32)

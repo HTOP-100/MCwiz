@@ -39,6 +39,7 @@ from mcwiz_data.detection.paired_bev import window_starts
 from mcwiz_data.detection.seg_model import NORM_BATCH, BEVUNet
 from mcwiz_data.detection.train_bev_pairs import normalize_region_name
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 # Same bound as `MaskState.MAX_MASK_VOLUME` in the Paper plugin and the mod.
@@ -456,7 +457,7 @@ def export_bev_proposals(
     if id_prefix is None:
         id_prefix = f"bev-{model_dir.name}"
 
-    region_files = sorted((world_dir / "region").glob("r.*.*.mca"))
+    region_files = sorted((overworld_region_dir(world_dir)).glob("r.*.*.mca"))
     if regions is not None:
         wanted = {normalize_region_name(name) for name in regions}
         region_files = [path for path in region_files if normalize_region_name(path.name) in wanted]

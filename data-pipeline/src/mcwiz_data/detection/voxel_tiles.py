@@ -56,7 +56,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -89,9 +89,22 @@ from mcwiz_data.detection.generated_structures import (
     structure_kind,
     wild_forest_ranges,
 )
+from mcwiz_data.detection.kind_vocabulary import (  # noqa: F401  (re-exported: callers import them from here)
+    AIR_INDEX,
+    AIR_KIND,
+    OTHER_INDEX,
+    KIND_ALIASES,
+    OTHER_KIND,
+    OUTSIDE_KIND,
+    alias_table,
+    check_kind_vocabulary,
+    compatible_vocabularies,
+    extend_kind_vocabulary,
+)
 from mcwiz_data.detection.pregen_plan import read_present_local_chunks, tile_has_missing_clean_coverage
 from mcwiz_data.detection.proposal_bev_pairs import LANDSCAPE_LAYER, decode_mask_bits_fast, iter_proposal_entries
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 VOXEL_TILES_FORMAT = "mcwiz_voxel_tiles_v1"
@@ -128,8 +141,6 @@ LABEL_RULES = (
 # their clean-world habitat are a player's, and dripstone/mineshaft differences are noise.
 INSTANCE_IDS = "1 + index of the entry in the region's proposal file, 0 for none"
 INSTANCE_LIMIT = int(np.iinfo(np.uint16).max)
-AIR_KIND, OTHER_KIND, OUTSIDE_KIND = "air", "<other>", "<outside>"
-AIR_INDEX, OTHER_INDEX = 0, 1
 # Held in the label arrays of a region while tiles are cut, for a significant change where the
 # target world holds air. It is counted and turned into LABEL_NATURAL before a tile is written.
 _REMOVED_MARK = 3
@@ -203,17 +214,6 @@ def outside_kind_index(vocab: Sequence[str]) -> int:
         return AIR_INDEX
 
 
-def check_kind_vocabulary(vocab: Sequence[str]) -> list[str]:
-    vocab = [str(kind) for kind in vocab]
-    if vocab[:2] != [AIR_KIND, OTHER_KIND]:
-        raise ValueError(f"a kind vocabulary starts with {AIR_KIND!r} and {OTHER_KIND!r}, not {vocab[:2]}")
-    if len(set(vocab)) != len(vocab):
-        raise ValueError("the kind vocabulary lists a kind twice")
-    if len(vocab) > np.iinfo(np.uint16).max + 1:
-        raise ValueError(f"{len(vocab)} kinds do not fit into uint16")
-    return vocab
-
-
 def save_kind_vocabulary(vocab: Sequence[str], path: str | Path) -> None:
     Path(path).write_text(json.dumps(check_kind_vocabulary(vocab), indent=1))
 
@@ -222,15 +222,24 @@ def load_kind_vocabulary(path: str | Path) -> list[str]:
     return check_kind_vocabulary(json.loads(Path(path).read_text()))
 
 
-def kind_lookup(palette: BlockPalette, vocab: Sequence[str]) -> np.ndarray:
+def kind_lookup(
+    palette: BlockPalette,
+    vocab: Sequence[str],
+    aliases: Mapping[str, str] | None = None,
+) -> np.ndarray:
     """`uint16` table by palette id: the index of the block's kind in `vocab`, `OTHER_INDEX` if it is not there.
 
     Build it after the regions of a task are loaded, since loading adds blocks to the palette.
+    `aliases` are those of the model being served (`kind_aliases` of its config): a kind listed
+    there is read as the kind it names. The builders of tile datasets pass none, so a tile keeps
+    the kinds of the world it was cut from and the trainer decides what to alias.
     """
     index = {kind: i for i, kind in enumerate(vocab)}
+    aliases = aliases or {}
     table = np.full(max(palette.id_to_block, default=0) + 1, OTHER_INDEX, dtype=np.uint16)
     for block_id, raw in palette.id_to_block.items():
-        table[int(block_id)] = index.get(vocabulary_kind(str(raw)), OTHER_INDEX)
+        kind = vocabulary_kind(str(raw))
+        table[int(block_id)] = index.get(aliases.get(kind, kind), OTHER_INDEX)
     return table
 
 
@@ -527,8 +536,8 @@ def build_voxel_tiles(
     tasks = []
     for region, path in sorted(files.items()):
         name = f"r.{region[0]}.{region[1]}"
-        target_region = target_world_dir / "region" / f"{name}.mca"
-        clean_region = clean_world_dir / "region" / f"{name}.mca"
+        target_region = overworld_region_dir(target_world_dir) / f"{name}.mca"
+        clean_region = overworld_region_dir(clean_world_dir) / f"{name}.mca"
         if path.stat().st_size == 0 or not target_region.exists() or not clean_region.exists():
             passed_over += 1
             continue
@@ -983,7 +992,7 @@ def build_structure_voxel_tiles(
             continue
         if name in excluded_regions:
             continue
-        if not (world_dir / "region" / f"{name}.mca").exists():
+        if not (overworld_region_dir(world_dir) / f"{name}.mca").exists():
             continue
         wx0, wz0 = region[0] * REGION_SIZE, region[1] * REGION_SIZE
         for kind, bbox in pieces:
@@ -1033,7 +1042,7 @@ def build_structure_voxel_tiles(
             "region": region,
             "region_name": name,
             "manifest_region": f"{prefix}{name}",
-            "region_path": str(world_dir / "region" / f"{name}.mca"),
+            "region_path": str(overworld_region_dir(world_dir) / f"{name}.mca"),
             "pieces": region_pieces.get(region, []),
             "tiles": tile_list,
             "output_dir": str(output_dir),

@@ -668,3 +668,51 @@ def test_structure_oversampling_and_per_structure_eval_metrics(tmp_path):
     assert "mansion" in report["by_structure_kind"]
     assert report["by_structure_kind"]["mansion"]["tiles"] == 2
     assert report["by_structure_kind"]["mansion"]["generated_voxels"] > 0
+
+
+def test_init_from_tag_weights_and_last_checkpoint(tmp_path):
+    rng = np.random.default_rng(77)
+    tiles = []
+    for n in range(8):
+        kinds = make_tile(rng)
+        labels = label_tile(kinds)
+        tiles.append({"kinds": kinds, "labels": labels, "region": f"r.{n % 4}.0.mca"})
+    write_dataset(tmp_path / "data", tiles)
+    man_path = tmp_path / "data" / "manifest.json"
+    manifest = json.loads(man_path.read_text())
+    manifest[1]["tags"] = ["springs"]
+    manifest[5]["tags"] = ["springs"]
+    man_path.write_text(json.dumps(manifest))
+
+    base_out = tmp_path / "base"
+    train_voxel(
+        tmp_path / "data", base_out, epochs=1, batch_size=2, base_channels=4, embed_dim=4,
+        val_regions=["r.0.0"], device="cpu", seed=0,
+    )
+    assert (base_out / "voxel_unet.pt").exists()
+    assert (base_out / "voxel_unet_last.pt").exists()
+
+    # Warm-start fine-tune with extended prefix vocabulary and tag weights.
+    ext_dir = tmp_path / "data_ext"
+    write_dataset(ext_dir, tiles)
+    ext_cfg_path = ext_dir / "config.json"
+    ext_cfg = json.loads(ext_cfg_path.read_text())
+    ext_cfg["vocab"] = list(ext_cfg["vocab"]) + ["sulfur", "cinnabar"]
+    ext_cfg_path.write_text(json.dumps(ext_cfg))
+    ext_man = json.loads((ext_dir / "manifest.json").read_text())
+    ext_man[1]["tags"] = ["springs"]
+    ext_man[5]["tags"] = ["springs"]
+    (ext_dir / "manifest.json").write_text(json.dumps(ext_man))
+
+    ft_out = tmp_path / "ft"
+    train_voxel(
+        ext_dir, ft_out, epochs=2, batch_size=2, lr=3e-4, base_channels=4, embed_dim=4,
+        val_regions=["r.0.0"], device="cpu", seed=1,
+        tag_weights={"springs": 4.0}, init_from=base_out,
+    )
+    ft_cfg = json.loads((ft_out / "config.json").read_text())
+    assert ft_cfg["init_from"] == str(base_out)
+    assert ft_cfg["tag_weights"] == {"springs": 4.0}
+    assert ft_cfg["tag_oversample_stats"]["springs"]["tiles"] == 2
+    assert (ft_out / "voxel_unet.pt").exists()
+    assert (ft_out / "voxel_unet_last.pt").exists()

@@ -46,6 +46,7 @@ import numpy as np
 from scipy import ndimage
 
 from mcwiz_data.convert.palette import BlockPalette
+from mcwiz_data.detection.bev_features import WOOD_SPECIES, uncoloured_leaves
 from mcwiz_data.detection.bev_scanner import REGION_SIZE, assemble_tile, load_region_sections
 from mcwiz_data.detection.diff_proposals import (
     AIR_BLOCKS,
@@ -63,6 +64,7 @@ from mcwiz_data.detection.diff_proposals import (
     is_natural_tree_wood_name,
 )
 from mcwiz_data.detection.proposal_bev_pairs import decode_mask_bits_fast, iter_proposal_entries
+from mcwiz_data.io.anvil import overworld_region_dir
 from mcwiz_data.io.unified import BlockState
 
 
@@ -307,10 +309,6 @@ LAVA_REACH = 4
 LAVA_ABOVE = 24
 LAVA_BELOW = 2
 WATER_REACH = 4
-WOOD_SPECIES = (
-    "dark_oak", "pale_oak", "oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "bamboo",
-    "crimson", "warped",
-)
 
 
 def is_natural_noise(name: str) -> bool:
@@ -463,7 +461,7 @@ def material_kind(name: str) -> str:
     `spruce_trapdoor[half=top]` and `dark_oak_trapdoor` are both `wood_trapdoor`,
     the way the palette already makes every kind of planks `wood_planks`.
     """
-    base = name.split("[", 1)[0].removeprefix("minecraft:").removeprefix("stripped_")
+    base = uncoloured_leaves(name.split("[", 1)[0].removeprefix("minecraft:").removeprefix("stripped_"))
     for species in WOOD_SPECIES:
         if base.startswith(species + "_"):
             return "wood_" + base[len(species) + 1:]
@@ -1242,7 +1240,8 @@ def _lava_met_water(lava: np.ndarray, water: np.ndarray) -> np.ndarray:
 def structure_kind(structure_id: str) -> str:
     """`minecraft:village_plains` and `minecraft:village_taiga` are both `village`."""
     name = structure_id.removeprefix("minecraft:")
-    for prefix in ("village", "ruined_portal", "ocean_ruin", "shipwreck", "mineshaft"):
+    # `abandoned_camp_<biome>` since 26.3: one structure id per biome the camp stands in.
+    for prefix in ("village", "ruined_portal", "ocean_ruin", "shipwreck", "mineshaft", "abandoned_camp"):
         if name.startswith(prefix):
             return prefix
     return name
@@ -1303,7 +1302,7 @@ def read_structure_starts(region_path: str | Path) -> list[dict]:
 
 def index_world_structures(world_dir: str | Path, workers: int = 1) -> list[dict]:
     """Every structure start of a world. Takes seconds per hundred regions with a few workers."""
-    region_files = sorted(str(path) for path in (Path(world_dir) / "region").glob("r.*.*.mca"))
+    region_files = sorted(str(path) for path in (overworld_region_dir(Path(world_dir))).glob("r.*.*.mca"))
     structures: list[dict] = []
     if workers <= 1 or len(region_files) <= 1:
         for path in region_files:
@@ -1751,8 +1750,8 @@ def filter_generated_structures(
         parts = path.stem.split(".")
         region = (int(parts[1]), int(parts[2]))
         pieces = by_region.get(region, [])
-        target_region = target_world_dir / "region" / f"{path.stem}.mca"
-        clean_region = clean_world_dir / "region" / f"{path.stem}.mca"
+        target_region = overworld_region_dir(target_world_dir) / f"{path.stem}.mca"
+        clean_region = overworld_region_dir(clean_world_dir) / f"{path.stem}.mca"
         entries = list(iter_proposal_entries(path)) if pieces or drop_unchanged else []
         needed = bool(entries) and (drop_unchanged or _reaches(pieces, entries))
         if not needed or not target_region.exists() or not clean_region.exists():
@@ -2038,8 +2037,8 @@ def mine_hard_negatives(
     skipped = 0
     for path in files:
         parts = path.stem.split(".")
-        target_region = target_world_dir / "region" / f"{path.stem}.mca"
-        clean_region = clean_world_dir / "region" / f"{path.stem}.mca"
+        target_region = overworld_region_dir(target_world_dir) / f"{path.stem}.mca"
+        clean_region = overworld_region_dir(clean_world_dir) / f"{path.stem}.mca"
         if path.stat().st_size == 0 or not target_region.exists() or not clean_region.exists():
             (output_dir / path.name).write_text("")
             skipped += 1

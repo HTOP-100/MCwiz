@@ -60,6 +60,7 @@ from mcwiz_data.detection.paired_bev import (
 )
 from mcwiz_data.detection.pregen_plan import read_present_local_chunks, tile_has_missing_clean_coverage
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 LANDSCAPE_LAYER = "landscape"
@@ -292,8 +293,8 @@ def build_proposal_bev_pair_dataset(
         if not hard_negatives_dir.is_dir():
             raise ValueError(f"hard_negatives_dir {hard_negatives_dir} is not a directory")
 
-    clean_region_dir = clean_world_dir / "region"
-    target_region_dir = target_world_dir / "region"
+    clean_region_dir = overworld_region_dir(clean_world_dir)
+    target_region_dir = overworld_region_dir(target_world_dir)
     proposal_regions = list_proposal_regions(proposals_dir)
     if regions is not None:
         wanted = set(regions)

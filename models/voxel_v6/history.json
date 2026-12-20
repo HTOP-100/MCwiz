@@ -1,0 +1,42 @@
+[
+  {
+    "epoch": 0,
+    "train_loss": 0.09673826893003575,
+    "train_player_iou": 0.9174881449165212,
+    "train_generated_iou": 0.9800418599086457,
+    "val_loss": 0.26667926645235307,
+    "val_player_iou": 0.8708921601975267,
+    "val_generated_iou": 0.9818426123506521,
+    "seconds": 1290.7770476000005
+  },
+  {
+    "epoch": 1,
+    "train_loss": 0.09681034072093145,
+    "train_player_iou": 0.9132393233800089,
+    "train_generated_iou": 0.9805886989285897,
+    "val_loss": 0.27801695157929723,
+    "val_player_iou": 0.8770483288606611,
+    "val_generated_iou": 0.982651514923015,
+    "seconds": 1297.2027904999995
+  },
+  {
+    "epoch": 2,
+    "train_loss": 0.09671733525743798,
+    "train_player_iou": 0.9202474895173395,
+    "train_generated_iou": 0.9836944045746424,
+    "val_loss": 0.27183341456463,
+    "val_player_iou": 0.8790384388605695,
+    "val_generated_iou": 0.9836734940499864,
+    "seconds": 1347.5352130999981
+  },
+  {
+    "epoch": 3,
+    "train_loss": 0.0946455176684714,
+    "train_player_iou": 0.9187611273221548,
+    "train_generated_iou": 0.9841507156058329,
+    "val_loss": 0.2663004631747484,
+    "val_player_iou": 0.8753993139429256,
+    "val_generated_iou": 0.9835670894170307,
+    "seconds": 1260.0841853999991
+  }
+]

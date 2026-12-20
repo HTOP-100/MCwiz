@@ -946,8 +946,15 @@ def build_structure_voxel_tiles(
                    "expected draws per epoch per kind (0 disables)")
 @click.option("--structure-oversample-max-weight", default=15.0, type=float,
               help="Maximum per-tile sampling weight cap when --structure-oversample-target > 0")
+@click.option("--tag-weight", "tag_weight_specs", multiple=True,
+              help="Override minimum sampling weight for tiles carrying a tag, as TAG=WEIGHT (e.g. w263_springs=3). Repeatable")
+@click.option("--init-from", default=None, type=click.Path(exists=True, file_okay=False, path_type=Path),
+              help="Warm-start VoxelUNet weights from a trained model directory with matching architecture and prefix vocabulary")
 @click.option("--exclude-sample-tag", "exclude_tags", multiple=True,
               help="Leave out the tiles whose manifest entry carries this tag, e.g. clean_world. Repeatable")
+@click.option("--kind-aliases/--no-kind-aliases", default=False,
+              help="Read a block that was renamed between game versions as one kind (chain as iron_chain, "
+                   "grass as short_grass), for a model that serves worlds of several versions")
 @click.option("--max-samples", default=None, type=int,
               help="Train on a seeded subset of this many tiles, for smoke tests")
 @click.option("--device", default="auto", help="Torch device such as cuda or cpu; auto takes the GPU if there is one")
@@ -971,7 +978,10 @@ def train_voxel(
     generated_dice_weight: float,
     structure_oversample_target: int,
     structure_oversample_max_weight: float,
+    tag_weight_specs: tuple[str, ...],
+    init_from: Path | None,
     exclude_tags: tuple[str, ...],
+    kind_aliases: bool,
     max_samples: int | None,
     device: str,
 ):
@@ -983,6 +993,7 @@ def train_voxel(
     import json
 
     from mcwiz_data.detection.train_voxel import train_voxel as _train
+    from mcwiz_data.detection.kind_vocabulary import KIND_ALIASES
 
     val_regions = None
     if val_regions_from is not None:
@@ -990,6 +1001,20 @@ def train_voxel(
         val_regions = loaded.get("val_regions") if isinstance(loaded, dict) else loaded
         if not val_regions:
             raise click.UsageError(f"{val_regions_from} lists no validation regions")
+
+    tag_weights: dict[str, float] = {}
+    for spec in tag_weight_specs:
+        if "=" not in spec:
+            raise click.UsageError(f"--tag-weight must be TAG=WEIGHT, got {spec!r}")
+        tag_name, raw_weight = spec.split("=", 1)
+        tag_name = tag_name.strip()
+        try:
+            weight_val = float(raw_weight)
+        except ValueError as exc:
+            raise click.UsageError(f"Invalid weight in --tag-weight {spec!r}") from exc
+        if not tag_name or weight_val <= 0:
+            raise click.UsageError(f"--tag-weight requires non-empty tag and positive weight, got {spec!r}")
+        tag_weights[tag_name] = weight_val
 
     result = _train(
         data_dir=data_dir,
@@ -1014,6 +1039,9 @@ def train_voxel(
         generated_dice_weight=generated_dice_weight,
         structure_oversample_target=structure_oversample_target,
         structure_oversample_max_weight=structure_oversample_max_weight,
+        tag_weights=tag_weights or None,
+        init_from=init_from,
+        kind_aliases=KIND_ALIASES if kind_aliases else None,
     )
     if result["final_train_loss"] is not None:
         click.echo(f"Training complete. Final train loss: {result['final_train_loss']:.4f}")
@@ -2221,6 +2249,156 @@ def build_proposal_bev_pairs(
             "WARNING: proposal masks do not line up with the clean-vs-target diff. "
             "Check that the worlds match the ones the proposals were built from."
         )
+
+
+@main.command("build-index")
+@click.argument("world_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("index_path", type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--bev-model-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), required=True,
+              help="Directory of the first-stage model (bev_pairs_v7_ruins_hnw4)")
+@click.option("--voxel-model-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), required=True,
+              help="Directory of the second-stage model (voxel_v6)")
+@click.option("--palette", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True,
+              help="palette.json used to decode block IDs")
+@click.option("--world-name", default="world", help="Name the server gives the world (Bukkit world name)")
+@click.option("--marks-dir", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="Directory written by export-bev-proposals with the same model and settings; saves the first stage")
+@click.option("--region", "regions", multiple=True, help="Only this region, e.g. r.4.0. Repeatable")
+@click.option("--threshold", default=0.2, type=float, help="First-stage probability from which a column is marked")
+@click.option("--min-area", default=4, type=int, help="Smallest first-stage blob, in columns")
+@click.option("--overlap/--no-overlap", default=True, help="Predict the first stage on shifted tile grids as well")
+@click.option("--spillover-rounds", default=4, type=int, help="How far the second stage follows a build into unmarked tiles")
+@click.option("--batch-size", default=4, type=int, help="Voxel tiles per batch")
+@click.option("--device", default="auto", help="Torch device such as cuda or cpu")
+@click.option("--resume", is_flag=True, help="Pass over regions the index already holds for these models")
+@click.option("--group/--no-group", default=True, help="Build the objects after scanning")
+def build_index_cmd(
+    world_dir: Path,
+    index_path: Path,
+    bev_model_dir: Path,
+    voxel_model_dir: Path,
+    palette: Path,
+    world_name: str,
+    marks_dir: Path | None,
+    regions: tuple[str, ...],
+    threshold: float,
+    min_area: int,
+    overlap: bool,
+    spillover_rounds: int,
+    batch_size: int,
+    device: str,
+    resume: bool,
+    group: bool,
+):
+    """Scan a world with both detector stages and write the index the plugin reads.
+
+    The index is one SQLite file: the voxels the models call a player's, tile
+    by tile, and the objects built from them across region borders.
+    """
+    from mcwiz_data.index.build import build_index
+
+    result = build_index(
+        world_dir, index_path, bev_model_dir, voxel_model_dir, palette,
+        world_name=world_name, marks_dir=marks_dir, regions=regions or None, threshold=threshold,
+        min_area=min_area, overlap=overlap, spillover_rounds=spillover_rounds, batch_size=batch_size,
+        device=device, resume=resume, group=group,
+    )
+    click.echo(
+        f"Scanned {result['regions']} regions ({result['resumed']} already done) in {result['scan_seconds']}s: "
+        f"{result['tiles']} tiles written, {result['player_voxels']} player voxels"
+    )
+    if "grouping" in result:
+        grouping = result["grouping"]
+        click.echo(
+            f"Objects: {result['objects']} ({grouping['created']} new, {grouping['kept']} kept, "
+            f"{grouping['removed']} removed) in {result['group_seconds']}s"
+        )
+    click.echo(f"Bundle: {result['bundle']}")
+    click.echo(f"Index: {index_path}")
+
+
+@main.command("regroup-index")
+@click.argument("index_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--world-name", default="world", help="World whose objects are rebuilt")
+def regroup_index_cmd(index_path: Path, world_name: str):
+    """Rebuild the objects of an index from its tiles, keeping the ids of objects that still exist."""
+    from mcwiz_data.index.grouping import regroup
+    from mcwiz_data.index.store import open_index, world_id
+
+    conn = open_index(index_path, create=False)
+    stats = regroup(conn, world_id(conn, world_name))
+    conn.commit()
+    conn.close()
+    click.echo(
+        f"Objects: {stats['objects']} ({stats['created']} new, {stats['kept']} kept, {stats['removed']} removed) "
+        f"from {stats['tiles']} tiles"
+    )
+
+
+@main.command("index-info")
+@click.argument("index_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def index_info_cmd(index_path: Path):
+    """Print the counts of an index."""
+    from mcwiz_data.index.build import index_summary
+
+    summary = index_summary(index_path)
+    click.echo(f"Bundles: {', '.join(summary['bundles']) or 'none'}")
+    for world in summary["worlds"]:
+        click.echo(
+            f"{world['world']}: {world['scanned_columns']} column stacks scanned ({world['dirty_columns']} dirty), "
+            f"{world['tiles']} tiles, {world['player_voxels']} player voxels, {world['objects']} objects "
+            f"({world['objects_32_plus']} of 32 voxels or more, largest {world['largest']}, "
+            f"{world['object_voxels']} voxels in objects)"
+        )
+
+
+@main.command("export-plugin-bundle")
+@click.argument("bev_model_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("voxel_model_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("blocks_report", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.argument("out_dir", type=click.Path(file_okay=False, path_type=Path))
+@click.option("--threshold", default=0.2, type=float, help="First-stage probability from which a column is marked")
+@click.option("--min-area", default=4, type=int, help="Smallest first-stage blob, in columns")
+@click.option("--parity-world", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="World to take test tiles from, for the plugin's parity tests")
+@click.option("--parity-region", default=None, help="Region of that world, e.g. r.4.0")
+@click.option("--palette", type=click.Path(exists=True, dir_okay=False, path_type=Path), default=None,
+              help="palette.json, needed for the parity files")
+def export_plugin_bundle_cmd(
+    bev_model_dir: Path,
+    voxel_model_dir: Path,
+    blocks_report: Path,
+    out_dir: Path,
+    threshold: float,
+    min_area: int,
+    parity_world: Path | None,
+    parity_region: str | None,
+    palette: Path | None,
+):
+    """Write what the plugin needs to run the detector: both models as ONNX and the block tables.
+
+    BLOCKS_REPORT is the game's blocks.json (see scripts/build_block_tables.py). With
+    --parity-world and --parity-region the bundle also gets tiles of that region with the values
+    this side computes for them, which the plugin's tests compare their own against.
+    """
+    from mcwiz_data.plugin_bundle import export_plugin_bundle
+
+    result = export_plugin_bundle(
+        bev_model_dir, voxel_model_dir, blocks_report, out_dir, threshold=threshold, min_area=min_area,
+        parity_world=parity_world, parity_region=parity_region, palette_path=palette,
+    )
+    click.echo(f"Bundle {result['name']}: {result['blocks']} blocks in the tables")
+    click.echo(
+        f"bev.onnx {result['bev.onnx'] / 1e6:.1f} MB, voxel.onnx {result['voxel.onnx'] / 1e6:.1f} MB, "
+        f"block_tables.json {result['block_tables.json'] / 1e3:.0f} KB"
+    )
+    if "parity" in result:
+        parity = result["parity"]
+        click.echo(
+            f"ONNX Runtime against PyTorch on the parity tiles: largest probability difference "
+            f"{parity['max_probability_difference']:.2e}, {parity['player_voxels_that_differ']} player voxels differ"
+        )
+    click.echo(f"Written to {result['out_dir']}")
 
 
 if __name__ == "__main__":

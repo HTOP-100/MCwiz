@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from mcwiz_data.io.anvil import overworld_region_dir
+
 
 CHUNKS_PER_REGION = 32
 SECTION_SIZE = 16
@@ -398,7 +400,8 @@ def write_lines(path: Path, lines: list[str]) -> None:
 
 def scan_world_chunk_coords(world_dir: str | Path, region_subdir: str = "region") -> set[ChunkCoord]:
     world_dir = Path(world_dir)
-    region_dir = world_dir / region_subdir
+    # The default follows the layout of the world: `region` until 26.1, `dimensions/minecraft/overworld/region` after.
+    region_dir = overworld_region_dir(world_dir) if region_subdir == "region" else world_dir / region_subdir
     if not region_dir.exists():
         raise FileNotFoundError(f"No region directory at {region_dir}")
 

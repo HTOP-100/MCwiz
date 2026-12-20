@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -38,7 +38,12 @@ from scipy import ndimage
 
 from mcwiz_data.convert.palette import BlockPalette
 from mcwiz_data.detection.bev_proposals import MAX_MASK_VOLUME
-from mcwiz_data.detection.bev_scanner import REGION_SIZE, assemble_tile, load_region_sections
+from mcwiz_data.detection.bev_scanner import (
+    REGION_SIZE,
+    assemble_tile,
+    load_region_chunk_subset,
+    load_region_sections,
+)
 from mcwiz_data.detection.diff_proposals import DiffProposal, crop_mask
 from mcwiz_data.detection.generated_structures import _with_mask, _write_entries
 from mcwiz_data.detection.proposal_bev_pairs import decode_mask_bits_fast, iter_proposal_entries
@@ -59,6 +64,7 @@ from mcwiz_data.detection.voxel_tiles import (
     rasterize_marked_columns,
 )
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 VOXEL_EXPORT_FORMAT = "mcwiz_voxel_proposal_export_v2"
@@ -146,6 +152,7 @@ def export_voxel_proposals(
     model, config, device = load_voxel_model(model_dir, device=device)
     model.eval()
     vocab, margin = _serving_config(config, model_dir)
+    aliases = dict(config.get("kind_aliases") or {})
     if str(device).startswith("cuda"):
         # Every full batch has the same shape, so the fastest convolution algorithm is picked once.
         torch.backends.cudnn.benchmark = True
@@ -170,7 +177,7 @@ def export_voxel_proposals(
         if resume and name in per_region and out_path.exists() and (rejected_path is None or rejected_path.exists()):
             resumed += 1
             continue
-        region_path = world_dir / "region" / f"{name}.mca"
+        region_path = overworld_region_dir(world_dir) / f"{name}.mca"
         if path.stat().st_size > 0 and not region_path.exists():
             without_world.append(name)
             continue
@@ -226,7 +233,7 @@ def export_voxel_proposals(
     )
     for index, task in enumerate(tasks, start=1):
         stats = _export_region(
-            task, model, device, palette, air_id, vocab, margin,
+            task, model, device, palette, air_id, vocab, margin, aliases,
             batch_size=int(batch_size), min_player_voxels=min_player_voxels,
             model_name=model_name, spillover_rounds=spillover_rounds,
             seed_rare_blocks=seed_rare_blocks, anchor=anchor,
@@ -298,6 +305,7 @@ def _export_region(
     air_id: int,
     vocab: Sequence[str],
     margin: int,
+    aliases: dict[str, str],
     batch_size: int,
     min_player_voxels: int,
     model_name: str,
@@ -325,7 +333,7 @@ def _export_region(
     if need_chunks:
         chunks = load_region_sections(task["region_path"], palette)
         # Loading can grow the palette, so the lookup table is built afterwards.
-        kind_of = kind_lookup(palette, vocab)
+        kind_of = kind_lookup(palette, vocab, aliases)
         rare_kind_ids = _rare_kind_indices(vocab) if seed_rare_blocks else np.empty(0, dtype=np.uint16)
         if seed_rare_blocks and rare_kind_ids.size > 0:
             rare_tiles = rare_seed_tiles(chunks, kind_of, rare_kind_ids)
@@ -336,6 +344,11 @@ def _export_region(
                 model, chunks, kind_of, air_id, initial_tiles, margin, device,
                 batch_size=batch_size, outside_index=outside_kind_index(vocab),
                 spillover_rounds=spillover_rounds,
+                region_dir=Path(task["region_path"]).parent,
+                region=region,
+                palette=palette,
+                vocab=vocab,
+                aliases=aliases,
             )
             spillover_tiles = total_tiles - len(initial_tiles)
             if seed_rare_blocks and rare_kind_ids.size > 0:
@@ -407,13 +420,36 @@ def rare_seed_tiles(
 
 
 class _LazyRegionKinds:
-    """Assembles each 64-row Y window of a region into `uint16` kind indices on first use."""
+    """Assembles each 64-row Y window of a region into `uint16` kind indices on first use.
 
-    def __init__(self, chunks: dict, kind_of: np.ndarray, air_id: int) -> None:
+    When `region_dir`, `region`, `palette`, and `vocab` are supplied, tile margins
+    that cross an X/Z region boundary are populated lazily from the adjacent `.mca`
+    region's border chunks instead of `<outside>`, preventing region-edge slicing of
+    dungeons, cliffs, and structures. Missing neighbour regions/chunks keep `outside_index`.
+    """
+
+    def __init__(
+        self,
+        chunks: dict,
+        kind_of: np.ndarray,
+        air_id: int,
+        *,
+        region_dir: Path | None = None,
+        region: tuple[int, int] | None = None,
+        palette: BlockPalette | None = None,
+        vocab: Sequence[str] | None = None,
+        aliases: Mapping[str, str] | None = None,
+    ) -> None:
         self._chunks = chunks
         self._kind_of = kind_of
         self._air_id = air_id
         self._windows: dict[int, np.ndarray] = {}
+        self._region_dir = Path(region_dir) if region_dir is not None else None
+        self._region = region
+        self._palette = palette
+        self._vocab = vocab
+        self._aliases = aliases
+        self._neighbor_chunks: dict[tuple[int, int], dict[int, np.ndarray] | None] = {}
 
     def window(self, window: int) -> np.ndarray:
         if window not in self._windows:
@@ -424,6 +460,76 @@ class _LazyRegionKinds:
             self._windows[window] = self._kind_of[ids]
         return self._windows[window]
 
+    def _fill_neighbor_margin(
+        self,
+        tile: np.ndarray,
+        local_x0: int,
+        world_y0: int,
+        local_z0: int,
+        side: int,
+    ) -> None:
+        if self._region_dir is None or self._region is None or self._palette is None or self._vocab is None:
+            return
+        rx, rz = self._region
+        local_x1 = local_x0 + side
+        local_z1 = local_z0 + side
+        cx0, cx1 = local_x0 // 16, (local_x1 - 1) // 16
+        cz0, cz1 = local_z0 // 16, (local_z1 - 1) // 16
+
+        needed_by_region: dict[tuple[int, int], list[tuple[int, int, int, int]]] = {}
+        outside_coords: list[tuple[int, int]] = []
+        for lcx in range(cx0, cx1 + 1):
+            for lcz in range(cz0, cz1 + 1):
+                if 0 <= lcx < 32 and 0 <= lcz < 32:
+                    continue
+                outside_coords.append((lcx, lcz))
+                if (lcx, lcz) not in self._neighbor_chunks:
+                    nrx = rx + (lcx // 32)
+                    nrz = rz + (lcz // 32)
+                    needed_by_region.setdefault((nrx, nrz), []).append((lcx, lcz, lcx % 32, lcz % 32))
+
+        if needed_by_region:
+            before_size = len(self._palette.id_to_block)
+            for (nrx, nrz), entries in needed_by_region.items():
+                mca = self._region_dir / f"r.{nrx}.{nrz}.mca"
+                loaded = load_region_chunk_subset(mca, self._palette, [(ncx, ncz) for _, _, ncx, ncz in entries])
+                for lcx, lcz, ncx, ncz in entries:
+                    self._neighbor_chunks[(lcx, lcz)] = loaded.get((ncx, ncz))
+            if len(self._palette.id_to_block) > before_size:
+                self._kind_of = kind_lookup(self._palette, self._vocab, self._aliases)
+
+        y_lo = max(world_y0, Y_MIN)
+        y_hi = min(world_y0 + side, Y_MAX)
+        if y_lo >= y_hi:
+            return
+        sy0 = y_lo // 16
+        sy1 = (y_hi - 1) // 16
+
+        for lcx, lcz in outside_coords:
+            sections = self._neighbor_chunks.get((lcx, lcz))
+            if sections is None:
+                continue
+            bx0 = lcx * 16
+            bz0 = lcz * 16
+            sx0 = max(local_x0, bx0)
+            sx1 = min(local_x1, bx0 + 16)
+            sz0 = max(local_z0, bz0)
+            sz1 = min(local_z1, bz0 + 16)
+            tx0, tx1 = sx0 - local_x0, sx1 - local_x0
+            tz0, tz1 = sz0 - local_z0, sz1 - local_z0
+            for sy in range(sy0, sy1 + 1):
+                by0 = sy * 16
+                wy0 = max(y_lo, by0)
+                wy1 = min(y_hi, by0 + 16)
+                ty0, ty1 = wy0 - world_y0, wy1 - world_y0
+                sec = sections.get(sy)
+                if sec is None:
+                    tile[tx0:tx1, ty0:ty1, tz0:tz1] = AIR_INDEX
+                else:
+                    tile[tx0:tx1, ty0:ty1, tz0:tz1] = self._kind_of[
+                        sec[sx0 - bx0 : sx1 - bx0, wy0 - by0 : wy1 - by0, sz0 - bz0 : sz1 - bz0]
+                    ]
+
     def cut(
         self,
         window: int,
@@ -432,12 +538,14 @@ class _LazyRegionKinds:
         margin: int,
         outside_index: int = AIR_INDEX,
     ) -> np.ndarray:
-        """Cut one tile with its margin, matching `voxel_tiles._cut_tile` bit-for-bit."""
+        """Cut one tile with its margin, reading neighbour region border chunks when available."""
         side = CORE_SIZE + 2 * margin
         tile = np.full((side,) * 3, outside_index, dtype=np.uint16)
-        x0, x1 = max(local_x - margin, 0), min(local_x + CORE_SIZE + margin, REGION_SIZE)
-        z0, z1 = max(local_z - margin, 0), min(local_z + CORE_SIZE + margin, REGION_SIZE)
-        dx, dz = x0 - (local_x - margin), z0 - (local_z - margin)
+        local_x0 = local_x - margin
+        local_z0 = local_z - margin
+        x0, x1 = max(local_x0, 0), min(local_x + CORE_SIZE + margin, REGION_SIZE)
+        z0, z1 = max(local_z0, 0), min(local_z + CORE_SIZE + margin, REGION_SIZE)
+        dx, dz = x0 - local_x0, z0 - local_z0
         tile_row0 = window * WINDOW_HEIGHT - margin
         tile_row1 = tile_row0 + side
         first_w = max(0, tile_row0 // WINDOW_HEIGHT)
@@ -451,6 +559,8 @@ class _LazyRegionKinds:
                 tile[dx:dx + x1 - x0, lo - tile_row0:hi - tile_row0, dz:dz + z1 - z0] = self.window(ww)[
                     x0:x1, lo - w0:hi - w0, z0:z1
                 ]
+        if local_x0 < 0 or local_x0 + side > REGION_SIZE or local_z0 < 0 or local_z0 + side > REGION_SIZE:
+            self._fill_neighbor_margin(tile, local_x0, Y_MIN + tile_row0, local_z0, side)
         return tile
 
 
@@ -465,12 +575,23 @@ def predict_player_voxels(
     batch_size: int = 4,
     outside_index: int = AIR_INDEX,
     spillover_rounds: int = 4,
+    region_dir: Path | None = None,
+    region: tuple[int, int] | None = None,
+    palette: BlockPalette | None = None,
+    vocab: Sequence[str] | None = None,
+    aliases: Mapping[str, str] | None = None,
+    evaluated_out: set[tuple[int, int, int]] | None = None,
 ) -> tuple[dict[int, np.ndarray], int, _LazyRegionKinds]:
     """Predict player voxels on `tiles` and BFS-spill across faces/edges into adjacent 64^3 tiles.
 
     Air is never called a player's. Returns `(player_by_window, total_tiles_evaluated, lazy_kinds)`.
+    `evaluated_out`, when given, receives the `(window, local_x, local_z)` of every tile the model
+    looked at, for a caller that records which tiles were judged.
     """
-    lazy = _LazyRegionKinds(chunks, kind_of, air_id)
+    lazy = _LazyRegionKinds(
+        chunks, kind_of, air_id,
+        region_dir=region_dir, region=region, palette=palette, vocab=vocab, aliases=aliases,
+    )
     player: dict[int, np.ndarray] = {}
     evaluated: set[tuple[int, int, int]] = set()
     device_type = torch.device(device).type
@@ -542,6 +663,8 @@ def predict_player_voxels(
             break
         last_results = run_batch(sorted(next_frontier))
 
+    if evaluated_out is not None:
+        evaluated_out.update(evaluated)
     return player, len(evaluated), lazy
 
 

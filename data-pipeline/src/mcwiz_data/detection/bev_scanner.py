@@ -7,6 +7,7 @@ import warnings
 import zlib
 from io import BytesIO
 from pathlib import Path
+from typing import Iterable
 
 import nbtlib
 import numpy as np
@@ -23,12 +24,15 @@ from mcwiz_data.detection.bev_features import (
 from mcwiz_data.detection.scanner import merge_detections
 from mcwiz_data.detection.seg_model import BEVUNet
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import default_states, overworld_region_dir, palette_entry_state
 
 
 SECTION_SIZE = 16
 CHUNKS_PER_REGION = 32
 REGION_SIZE = SECTION_SIZE * CHUNKS_PER_REGION
 _FAST_ANVIL_WARNED = False
+# Palette entry forms the Rust loader must read: 2 means the `id`/`properties` and string forms of 26.3.
+FAST_ANVIL_PALETTE_FORMS = 2
 
 
 class BEVWorldScanner:
@@ -111,7 +115,7 @@ class BEVWorldScanner:
         max_regions: int | None = None,
     ) -> list[dict]:
         world_dir = Path(world_dir)
-        region_dir = world_dir / "region"
+        region_dir = overworld_region_dir(world_dir)
         region_files = sorted(region_dir.glob("*.mca"))
         if max_regions is not None:
             region_files = region_files[:max_regions]
@@ -428,11 +432,24 @@ def _load_region_sections_fast(
     except Exception:
         return None
 
+    if getattr(mcwiz_anvil, "PALETTE_FORMS", 1) < FAST_ANVIL_PALETTE_FORMS:
+        # A build from before 26.3 support reads every block of a 26.3 chunk as air, silently.
+        if not _FAST_ANVIL_WARNED:
+            warnings.warn(
+                "mcwiz_anvil was built before Minecraft 26.3 support; using the slow Python Anvil loader. "
+                "Rebuild it with `maturin develop --release` in data-pipeline/rust/mcwiz-anvil.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            _FAST_ANVIL_WARNED = True
+        return None
+
     try:
         chunks, new_keys = mcwiz_anvil.load_region_sections(
             str(region_path),
             dict(palette.block_to_id),
             bool(palette.group_variants),
+            default_states(),
         )
         for key in new_keys:
             if key not in palette.block_to_id:
@@ -487,6 +504,63 @@ def _load_region_sections_python(region_path: str | Path, palette: BlockPalette)
     return chunks
 
 
+def load_region_chunk_subset(
+    region_path: str | Path,
+    palette: BlockPalette,
+    chunk_coords: Iterable[tuple[int, int]],
+) -> dict[tuple[int, int], dict[int, np.ndarray]]:
+    """Parse only the requested `(cx, cz)` chunks from one Anvil `.mca` file.
+
+    Reads only the 4 KiB location header and the specific chunk sectors needed,
+    avoiding full-region decompression when fetching border margin chunks from
+    neighbouring regions.
+    """
+    region_path = Path(region_path)
+    if not region_path.exists():
+        return {}
+    coords = sorted({
+        (int(cx), int(cz))
+        for cx, cz in chunk_coords
+        if 0 <= int(cx) < CHUNKS_PER_REGION and 0 <= int(cz) < CHUNKS_PER_REGION
+    })
+    if not coords:
+        return {}
+    size = region_path.stat().st_size
+    if size < 4096:
+        return {}
+
+    chunks: dict[tuple[int, int], dict[int, np.ndarray]] = {}
+    with region_path.open("rb") as handle:
+        header = handle.read(4096)
+        if len(header) < 4096:
+            return {}
+        for cx, cz in coords:
+            raw = struct.unpack_from(">I", header, 4 * (cx + cz * CHUNKS_PER_REGION))[0]
+            if raw == 0:
+                continue
+            sector_offset = (raw >> 8) * 4096
+            if sector_offset + 5 > size:
+                continue
+            handle.seek(sector_offset)
+            chunk_hdr = handle.read(5)
+            if len(chunk_hdr) < 5:
+                continue
+            length = struct.unpack_from(">I", chunk_hdr, 0)[0]
+            compression = chunk_hdr[4]
+            if compression != 2 or length <= 1 or sector_offset + 4 + length > size:
+                continue
+            chunk_data = handle.read(length - 1)
+            try:
+                decompressed = zlib.decompress(chunk_data)
+                nbt = nbtlib.File.parse(BytesIO(decompressed))
+                sections = parse_chunk_sections(nbt, palette)
+                if sections:
+                    chunks[(cx, cz)] = sections
+            except Exception:
+                continue
+    return chunks
+
+
 def parse_chunk_sections(nbt: nbtlib.File, palette: BlockPalette) -> dict[int, np.ndarray]:
     root = nbt
     if "" in root:
@@ -500,14 +574,7 @@ def parse_chunk_sections(nbt: nbtlib.File, palette: BlockPalette) -> dict[int, n
         if not palette_nbt:
             continue
 
-        local_palette = []
-        for entry in palette_nbt:
-            name = str(entry.get("Name", "minecraft:air"))
-            props = {}
-            if "Properties" in entry:
-                for k, v in entry["Properties"].items():
-                    props[k] = str(v)
-            local_palette.append(palette.get_or_add(BlockState(name=name, properties=props)))
+        local_palette = [palette.get_or_add(palette_entry_state(entry)) for entry in palette_nbt]
 
         if len(local_palette) == 1:
             blocks = np.full((SECTION_SIZE, SECTION_SIZE, SECTION_SIZE), local_palette[0], dtype=np.int32)

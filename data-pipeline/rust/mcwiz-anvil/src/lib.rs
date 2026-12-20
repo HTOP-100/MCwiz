@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read;
 
@@ -17,16 +17,26 @@ const RAW_MASK_REGION_VERSION: i32 = 1;
 const RAW_MASK_REGION_HEADER_SIZE: usize = 88;
 const RAW_MASK_REGION_INDEX_ENTRY_SIZE: usize = 36;
 const IGNORED_PROPERTIES: &[&str] = &["waterlogged", "powered", "lit", "open", "in_wall", "snowy"];
+/// Palette entry forms this build reads: 1 is `Name`/`Properties` (until 26.2), 2 adds
+/// `id`/`properties` and plain strings (26.3 on). The Python side refuses a build below 2,
+/// because such a build reads every block of a 26.3 chunk as air.
+const PALETTE_FORMS: i32 = 2;
+
+/// Block id to the property values of its default state.
+type DefaultStates = HashMap<String, Vec<(String, String)>>;
 
 #[pyfunction]
+#[pyo3(signature = (region_path, block_to_id, group_variants, default_states=None))]
 fn load_region_sections<'py>(
     py: Python<'py>,
     region_path: &str,
     block_to_id: &Bound<'py, PyDict>,
     group_variants: bool,
+    default_states: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyList>)> {
     let data = fs::read(region_path).map_err(|e| PyIOError::new_err(e.to_string()))?;
     let mut palette = python_palette(block_to_id)?;
+    let defaults = python_default_states(default_states)?;
     let mut new_keys: Vec<String> = Vec::new();
     let chunks = PyDict::new_bound(py);
 
@@ -73,8 +83,14 @@ fn load_region_sections<'py>(
             let Ok(nbt) = from_bytes::<Value>(&decompressed) else {
                 continue;
             };
-            let sections =
-                parse_chunk_sections(py, &nbt, &mut palette, &mut new_keys, group_variants)?;
+            let sections = parse_chunk_sections(
+                py,
+                &nbt,
+                &mut palette,
+                &mut new_keys,
+                group_variants,
+                &defaults,
+            )?;
             if sections.len() > 0 {
                 chunks.set_item((cx as i32, cz as i32), sections)?;
             }
@@ -202,12 +218,29 @@ fn python_palette(block_to_id: &Bound<'_, PyDict>) -> PyResult<HashMap<String, i
     Ok(out)
 }
 
+fn python_default_states(default_states: Option<&Bound<'_, PyDict>>) -> PyResult<DefaultStates> {
+    let mut out = DefaultStates::new();
+    let Some(default_states) = default_states else {
+        return Ok(out);
+    };
+    for (block, properties) in default_states.iter() {
+        let properties = properties.downcast::<PyDict>()?;
+        let mut values = Vec::with_capacity(properties.len());
+        for (key, value) in properties.iter() {
+            values.push((key.extract::<String>()?, value.extract::<String>()?));
+        }
+        out.insert(block.extract::<String>()?, values);
+    }
+    Ok(out)
+}
+
 fn parse_chunk_sections<'py>(
     py: Python<'py>,
     nbt: &Value,
     palette: &mut HashMap<String, i32>,
     new_keys: &mut Vec<String>,
     group_variants: bool,
+    defaults: &DefaultStates,
 ) -> PyResult<Bound<'py, PyDict>> {
     let sections_out = PyDict::new_bound(py);
     let Some(root) = compound_root(nbt) else {
@@ -233,11 +266,10 @@ fn parse_chunk_sections<'py>(
         }
 
         let mut local_palette = Vec::with_capacity(section_palette.len());
+        // Every entry gets an id, also one this build cannot read: skipping one would shift
+        // the indices of all entries after it.
         for entry in section_palette {
-            let Value::Compound(entry_map) = entry else {
-                continue;
-            };
-            let key = normalize_block_state(entry_map, group_variants);
+            let key = normalize_block_state(entry, group_variants, defaults);
             let id = get_or_add_id(palette, new_keys, key);
             local_palette.push(id);
         }
@@ -274,27 +306,48 @@ fn compound_root(value: &Value) -> Option<&HashMap<String, Value>> {
     }
 }
 
-fn normalize_block_state(entry: &HashMap<String, Value>, group_variants: bool) -> String {
-    let name = string_value(entry.get("Name")).unwrap_or("minecraft:air");
+/// The palette key of one entry of a chunk section's block palette, in any of its three forms.
+///
+/// Until 26.2 an entry is a compound with `Name` and `Properties` and lists every property.
+/// From 26.3 on it is a compound with `id` and `properties`, or a plain string, and the
+/// properties it leaves out are those of the block's default state, which `defaults` holds.
+/// A palette that mixes strings and compounds stores each string as a compound with the single
+/// key `""`, which is how the game writes a list of mixed types since 1.21.5.
+/// Must give the same key as `BlockPalette._normalize` of `mcwiz_data.io.anvil.palette_entry_state`.
+fn normalize_block_state(entry: &Value, group_variants: bool, defaults: &DefaultStates) -> String {
+    let mut props: BTreeMap<String, String> = BTreeMap::new();
+    let mut name = "minecraft:air";
+    let entry = match entry {
+        Value::Compound(map) if map.len() == 1 => map.get("").unwrap_or(entry),
+        _ => entry,
+    };
+    match entry {
+        Value::String(id) => {
+            name = id.as_str();
+            add_default_properties(&mut props, name, defaults);
+        }
+        Value::Compound(map) => {
+            if let Some(old_name) = string_value(map.get("Name")) {
+                name = old_name;
+                add_properties(&mut props, map.get("Properties"));
+            } else if let Some(id) = string_value(map.get("id")) {
+                name = id;
+                add_default_properties(&mut props, name, defaults);
+                add_properties(&mut props, map.get("properties"));
+            }
+        }
+        _ => {}
+    }
+
     let mut base = name.strip_prefix("minecraft:").unwrap_or(name).to_string();
     if group_variants {
         if let Some(grouped) = material_group(&base) {
             base = grouped.to_string();
         }
     }
-
-    let mut props: Vec<(String, String)> = Vec::new();
-    if let Some(Value::Compound(properties)) = entry.get("Properties") {
-        for (k, v) in properties {
-            if IGNORED_PROPERTIES.contains(&k.as_str()) {
-                continue;
-            }
-            if let Some(value) = string_value(Some(v)) {
-                props.push((k.clone(), value.to_string()));
-            }
-        }
+    for ignored in IGNORED_PROPERTIES {
+        props.remove(*ignored);
     }
-    props.sort_by(|a, b| a.0.cmp(&b.0));
     if props.is_empty() {
         return base;
     }
@@ -304,6 +357,25 @@ fn normalize_block_state(entry: &HashMap<String, Value>, group_variants: bool) -
         .collect::<Vec<_>>()
         .join(",");
     format!("{base}[{props}]")
+}
+
+fn add_default_properties(props: &mut BTreeMap<String, String>, name: &str, defaults: &DefaultStates) {
+    if let Some(values) = defaults.get(name) {
+        for (key, value) in values {
+            props.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+fn add_properties(props: &mut BTreeMap<String, String>, properties: Option<&Value>) {
+    let Some(Value::Compound(properties)) = properties else {
+        return;
+    };
+    for (key, value) in properties {
+        if let Some(value) = string_value(Some(value)) {
+            props.insert(key.clone(), value.to_string());
+        }
+    }
 }
 
 fn get_or_add_id(
@@ -440,5 +512,6 @@ fn material_group(base: &str) -> Option<&'static str> {
 fn mcwiz_anvil(_py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(load_region_sections, module)?)?;
     module.add_function(wrap_pyfunction!(read_raw_mask_region_mask, module)?)?;
+    module.add("PALETTE_FORMS", PALETTE_FORMS)?;
     Ok(())
 }

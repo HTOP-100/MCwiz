@@ -126,8 +126,10 @@ NATURAL_LOOKALIKE_TOKENS = ("coral",)
 
 WOOD_SPECIES = (
     "dark_oak", "pale_oak", "oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "bamboo",
-    "crimson", "warped",
+    "crimson", "warped", "poplar",
 )
+# Trees whose leaves come in several colours since 26.3: `red_poplar_leaves` are a poplar's leaves.
+COLOURED_LEAF_SPECIES = ("poplar",)
 DYE_COLORS = (
     "light_blue", "light_gray", "white", "orange", "magenta", "yellow", "lime", "pink", "gray", "cyan",
     "purple", "blue", "brown", "green", "red", "black",
@@ -136,13 +138,32 @@ DYE_COLORS = (
 DYED_BLOCKS = {
     "stained_glass", "stained_glass_pane", "concrete", "concrete_powder", "wool", "carpet", "terracotta",
     "glazed_terracotta", "bed", "banner", "wall_banner", "candle", "candle_cake", "shulker_box",
+    # 26.3
+    "wool_stairs", "wool_slab", "concrete_stairs", "concrete_slab",
 }
 # What a wood comes as. Only these lose the name of the wood: `warped_wart_block` is no wood.
 WOOD_FORMS = {
     "planks", "log", "wood", "stem", "hyphae", "leaves", "sapling", "stairs", "slab", "fence", "fence_gate",
     "door", "trapdoor", "sign", "wall_sign", "hanging_sign", "wall_hanging_sign", "button", "pressure_plate",
     "block", "mosaic", "mosaic_slab", "mosaic_stairs",
+    # 1.21.9
+    "shelf",
 }
+
+
+def uncoloured_leaves(base: str) -> str:
+    """`red_poplar_leaves` as `poplar_leaves`; any other name as it is.
+
+    The game has one leaf block per colour of such a tree, and every one of them
+    is the foliage of the same wood.
+    """
+    if not base.endswith("_leaves"):
+        return base
+    for species in COLOURED_LEAF_SPECIES:
+        suffix = f"_{species}_leaves"
+        if base.endswith(suffix) and base[: -len(suffix)] in DYE_COLORS:
+            return f"{species}_leaves"
+    return base
 
 
 def block_kind(name: str) -> str:
@@ -152,7 +173,7 @@ def block_kind(name: str) -> str:
     `wood_trapdoor`, as the palette already calls every kind of planks
     `wood_planks`; `red_concrete` and `lime_concrete` are both `concrete`.
     """
-    base = name.split("[", 1)[0].removeprefix("minecraft:").removeprefix("stripped_")
+    base = uncoloured_leaves(name.split("[", 1)[0].removeprefix("minecraft:").removeprefix("stripped_"))
     for species in WOOD_SPECIES:
         if base.startswith(species + "_") and base[len(species) + 1:] in WOOD_FORMS:
             return "wood_" + base[len(species) + 1:]

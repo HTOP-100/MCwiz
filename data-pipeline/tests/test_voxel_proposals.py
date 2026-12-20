@@ -490,3 +490,45 @@ def test_real_voxel_unet_v1_and_v2_serve_cleanly(tmp_path, monkeypatch):
         tmp_path / "out_v2", device="cpu", spillover_rounds=1, seed_rare_blocks=True, min_player_voxels=1,
     )
     assert res_v2["tiles"] >= 1
+
+
+def test_neighbor_region_border_margin_populates_across_region_edge(tmp_path, monkeypatch):
+    def build_blocks(w):
+        # Dirt blocks right at the west border (x=0) of r.-1.2; RuleModel only calls dirt player
+        # when it touches obsidian, which will sit at x=511 of neighbour region r.-2.2.
+        for y in range(20, 24):
+            w.put("dirt", 0, y, 10)
+
+    def build_entries(w):
+        return [first_stage_entry(w, "border-dirt", [(0, 10)], [1])]
+
+    setup = make_setup(tmp_path, monkeypatch, build_blocks, build_entries)
+
+    neighbor = SparseWorld(setup.ids)
+    for y in range(20, 24):
+        neighbor.put("obsidian", 511, y, 10)
+    neighbor_sections = neighbor.sections()
+    neighbor_calls = []
+
+    def fake_subset(path, _palette, coords):
+        neighbor_calls.append((Path(path).name, sorted(coords)))
+        if Path(path).name == "r.-2.2.mca":
+            return {c: {y: arr.copy() for y, arr in neighbor_sections[c].items()} for c in coords if c in neighbor_sections}
+        return {}
+
+    monkeypatch.setattr("mcwiz_data.detection.voxel_proposals.load_region_chunk_subset", fake_subset)
+
+    export_voxel_proposals(
+        setup.world_dir, setup.marks_dir, setup.model_dir, setup.palette_path,
+        tmp_path / "out_neighbor", device="cpu", spillover_rounds=0, seed_rare_blocks=False, min_player_voxels=4,
+    )
+    kept_voxels = all_world_voxels(tmp_path / "out_neighbor" / f"{NAME}.jsonl")
+    assert {at_world(0, y, 10) for y in range(20, 24)} == kept_voxels
+    assert any(name == "r.-2.2.mca" and (31, 0) in coords for name, coords in neighbor_calls)
+    # Border chunk x=511 of r.-2.2 landed at margin index 7 (adjacent to core index 8).
+    inputs = torch.cat(setup.model.batches)
+    obs_kind = int(setup.kinds[setup.ids["obsidian"]])
+    assert (inputs[0, 7, 8 + 20 : 8 + 24, 8 + 10] == obs_kind).all()
+    # Missing north neighbour r.-1.1 stayed <outside> in the north margin.
+    outside_idx = outside_kind_index(setup.vocab)
+    assert (inputs[0, 8:, :, :8] == outside_idx).all()

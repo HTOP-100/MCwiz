@@ -14,13 +14,14 @@ import copy
 import json
 import time
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset, Subset, WeightedRandomSampler
 
+from mcwiz_data.detection.kind_vocabulary import alias_table, compatible_vocabularies
 from mcwiz_data.detection.train_bev_pairs import (
     _split_indices_by_named_regions,
     _split_indices_by_region,
@@ -67,12 +68,20 @@ NATURALIZE_MIN_AIR_EXPOSED = 150
 NATURALIZE_MODES: tuple[str, ...] = ("monolith", "capped", "patches", "hybrid")
 # Favor hybrid (crafted anchors remain) over 100%-natural modes to avoid false positives on wild terrain.
 NATURALIZE_MODE_WEIGHTS: tuple[float, ...] = (0.15, 0.15, 0.15, 0.55)
+# A terrain block belongs in a palette as soon as the model is shown it as nature. Measured on
+# voxel_v3 (2026-11-27, `material_transfer.py`): a build of strong geometry rebuilt in one material
+# keeps 93% of its blocks as a player's for the materials listed here and 66% for natural ones that
+# are not, down to 9% for ice and 33% for red sand; shape alone does not carry over to a material
+# the model knows only as nature. A kind the vocabulary lacks is left out of its palette: under
+# a vocabulary from before 26.2 the sulfur palette is one more palette of plain rock.
 NATURALIZE_PALETTES: tuple[tuple[str, ...], ...] = (
     ("stone", "andesite", "tuff", "gravel", "diorite", "cobblestone", "calcite", "deepslate"),
     ("stone", "dirt", "grass_block", "andesite", "gravel", "coarse_dirt", "moss_block"),
-    ("deepslate", "tuff", "stone", "andesite", "basalt", "calcite"),
-    ("sandstone", "sand", "terracotta", "stone", "red_sandstone", "calcite"),
-    ("snow_block", "stone", "andesite", "packed_ice", "calcite", "diorite"),
+    ("deepslate", "tuff", "stone", "andesite", "basalt"),
+    ("sandstone", "sand", "terracotta", "stone", "red_sandstone", "red_sand"),
+    ("snow_block", "stone", "andesite", "packed_ice", "ice", "blue_ice", "diorite"),
+    ("sulfur", "cinnabar", "potent_sulfur", "stone", "deepslate"),
+    ("pale_moss_block", "stone", "dirt", "grass_block", "moss_block", "coarse_dirt"),
 )
 # (top_cap, body, optional_subsurface_under_cap) for capped-terraform naturalization.
 NATURALIZE_CAPPED_PAIRS: tuple[tuple[str, str, str | None], ...] = (
@@ -81,6 +90,8 @@ NATURALIZE_CAPPED_PAIRS: tuple[tuple[str, str, str | None], ...] = (
     ("snow_block", "stone", "andesite"),
     ("moss_block", "stone", "tuff"),
     ("sand", "sandstone", None),
+    ("pale_moss_block", "stone", "dirt"),
+    ("red_sand", "red_sandstone", None),
 )
 
 
@@ -277,11 +288,13 @@ class VoxelTileDataset(Dataset):
         exclude_tags: Iterable[str] = (),
         augment: bool = False,
         naturalize_prob: float = 0.0,
+        kind_aliases: Mapping[str, str] | None = None,
     ):
         self.data_dir = Path(data_dir)
         self.augment = bool(augment)
         self.naturalize_prob = float(naturalize_prob)
         self.exclude_tags = sorted(set(exclude_tags))
+        self.kind_aliases = dict(kind_aliases or {})
 
         config_path = self.data_dir / "config.json"
         if not config_path.exists():
@@ -298,6 +311,9 @@ class VoxelTileDataset(Dataset):
         ) != OTHER_INDEX:
             raise ValueError(f"{self.data_dir} must keep air at index {AIR_INDEX} and other at {OTHER_INDEX}")
         self.vocab = [str(name) for name in self.config["vocab"]]
+        # Tiles keep the kinds of the world they were cut from; a model trained with aliases
+        # reads `chain` as `iron_chain`, so the indices are mapped as a tile is loaded.
+        self._kind_remap = alias_table(self.vocab, self.kind_aliases)
         self._natural_palettes = _build_natural_palettes(self.vocab)
         self._capped_palettes = _build_capped_palettes(self.vocab)
         self.margin = int(self.config["margin"])
@@ -331,6 +347,9 @@ class VoxelTileDataset(Dataset):
             raise ValueError(
                 f"{entry['file']}: kinds {kinds.shape} and labels {labels.shape}, expected {self.tile_shape}"
             )
+        if self._kind_remap is not None:
+            # A tile cut with a longer vocabulary than this dataset's config names holds indices the table lacks.
+            kinds = np.where(kinds < self._kind_remap.size, self._kind_remap[np.minimum(kinds, self._kind_remap.size - 1)], kinds)
         if self.augment:
             kinds, labels = _augment(kinds, labels)
         if self.naturalize_prob > 0.0 and self._natural_palettes:
@@ -430,8 +449,15 @@ def train_voxel(
     generated_dice_weight: float = 1.0,
     structure_oversample_target: int = 0,
     structure_oversample_max_weight: float = 15.0,
+    tag_weights: Mapping[str, float] | None = None,
+    init_from: str | Path | None = None,
+    kind_aliases: Mapping[str, str] | None = None,
 ) -> dict:
     """Train `VoxelUNet` on a voxel tile dataset and keep the epoch with the best player IoU.
+
+    `kind_aliases` (old kind to new kind, e.g. `voxel_tiles.KIND_ALIASES`) makes
+    the model read a block under one name whatever game version saved it. They
+    are written to `config.json`, and serving and evaluation apply the same ones.
 
     Validation holds out whole Anvil regions: the named `val_regions`, or a
     seeded draw of regions covering about `val_ratio` of the tiles. The score
@@ -454,6 +480,7 @@ def train_voxel(
 
     train_dataset = VoxelTileDataset(
         data_dir, exclude_tags=exclude_tags, augment=True, naturalize_prob=naturalize_prob,
+        kind_aliases=kind_aliases,
     )
     val_dataset = copy.copy(train_dataset)
     val_dataset.augment = False
@@ -483,7 +510,36 @@ def train_voxel(
         target_per_kind=int(structure_oversample_target),
         max_weight=float(structure_oversample_max_weight),
     )
-    use_oversample = int(structure_oversample_target) > 0 and any(w > 1.0 for w in sample_weights)
+    normalized_tag_weights = {str(k): float(v) for k, v in (tag_weights or {}).items() if float(v) > 0}
+    tag_oversample_stats: dict[str, dict] = {}
+    if normalized_tag_weights:
+        tag_counts: dict[str, int] = {}
+        for pos, idx in enumerate(train_indices):
+            entry_tags = train_dataset.manifest[idx].get("tags") or ()
+            for t in entry_tags:
+                if t in normalized_tag_weights:
+                    tag_counts[t] = tag_counts.get(t, 0) + 1
+                    sample_weights[pos] = max(sample_weights[pos], normalized_tag_weights[t])
+        total_w = sum(sample_weights) or 1.0
+        n_train = len(train_indices)
+        for t in sorted(tag_counts):
+            t_w_sum = sum(
+                w for w, idx in zip(sample_weights, train_indices)
+                if t in (train_dataset.manifest[idx].get("tags") or ())
+            )
+            tag_oversample_stats[t] = {
+                "tiles": tag_counts[t],
+                "weight": round(normalized_tag_weights[t], 2),
+                "expected_draws_per_epoch": round(t_w_sum * n_train / total_w, 1),
+            }
+        if tag_oversample_stats:
+            summary = ", ".join(
+                f"{t}:{info['tiles']}x{info['weight']}->{info['expected_draws_per_epoch']:.0f}"
+                for t, info in tag_oversample_stats.items()
+            )
+            print(f"Tag oversampling: {summary}", flush=True)
+
+    use_oversample = any(w != 1.0 for w in sample_weights)
     if use_oversample:
         sampler = WeightedRandomSampler(
             torch.tensor(sample_weights, dtype=torch.double),
@@ -496,11 +552,12 @@ def train_voxel(
             for k, info in oversample_stats.items()
             if info["weight"] > 1.0
         ]
-        print(
-            f"Structure oversampling (target={structure_oversample_target}, max_w={structure_oversample_max_weight}): "
-            + ", ".join(boosted),
-            flush=True,
-        )
+        if boosted:
+            print(
+                f"Structure oversampling (target={structure_oversample_target}, max_w={structure_oversample_max_weight}): "
+                + ", ".join(boosted),
+                flush=True,
+            )
         train_loader = DataLoader(Subset(train_dataset, train_indices), sampler=sampler, **loader_options)
     else:
         train_loader = DataLoader(
@@ -519,6 +576,36 @@ def train_voxel(
         use_world_y=use_world_y,
         dilated_bottleneck=dilated_bottleneck,
     ).to(device)
+    if init_from is not None:
+        init_dir = Path(init_from)
+        init_cfg_path = init_dir / "config.json"
+        init_weights_path = init_dir / MODEL_FILE
+        if not init_cfg_path.exists() or not init_weights_path.exists():
+            raise FileNotFoundError(f"init_from directory {init_dir} must contain config.json and {MODEL_FILE}")
+        init_cfg = json.loads(init_cfg_path.read_text())
+        if init_cfg.get("architecture") != ARCHITECTURE:
+            raise ValueError(f"init_from architecture {init_cfg.get('architecture')!r} != {ARCHITECTURE!r}")
+        for field, expected in (
+            ("embed_dim", embed_dim),
+            ("base_channels", base_channels),
+            ("use_world_y", bool(use_world_y)),
+            ("dilated_bottleneck", bool(dilated_bottleneck)),
+            ("margin", train_dataset.margin),
+            ("core_shape", list(train_dataset.core_shape)),
+        ):
+            if init_cfg.get(field) != expected:
+                raise ValueError(f"init_from {field}={init_cfg.get(field)!r} does not match {expected!r}")
+        init_vocab = [str(name) for name in (init_cfg.get("vocab") or ())]
+        if not compatible_vocabularies(init_vocab, train_dataset.vocab) or len(init_vocab) > len(train_dataset.vocab):
+            raise ValueError("init_from vocabulary must be a prefix of (or equal to) the dataset vocabulary")
+        init_state = torch.load(init_weights_path, map_location=device, weights_only=True)
+        if len(init_vocab) < len(train_dataset.vocab):
+            old_embed = init_state["embed.weight"]
+            new_embed = model.embed.weight.detach().clone()
+            new_embed[: old_embed.shape[0]] = old_embed
+            init_state["embed.weight"] = new_embed
+        model.load_state_dict(init_state)
+        print(f"Initialized weights from {init_dir} (vocab {len(init_vocab)} -> {len(train_dataset.vocab)})", flush=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
@@ -531,6 +618,7 @@ def train_voxel(
         "vocab_size": train_dataset.vocab_size,
         # The index of a kind is only meaningful with this list; a model must be served with it.
         "vocab": train_dataset.vocab,
+        "kind_aliases": dict(train_dataset.kind_aliases),
         "air_index": AIR_INDEX,
         "other_index": OTHER_INDEX,
         "embed_dim": embed_dim,
@@ -538,10 +626,18 @@ def train_voxel(
         "use_world_y": bool(use_world_y),
         "dilated_bottleneck": bool(dilated_bottleneck),
         "naturalize_prob": float(naturalize_prob),
+        # The kinds the augmentation rebuilt builds in; a later change of the lists shows here.
+        "naturalize_kinds": sorted(
+            {name for names in NATURALIZE_PALETTES for name in names if name in train_dataset.vocab}
+            | {name for pair in NATURALIZE_CAPPED_PAIRS for name in pair if name and name in train_dataset.vocab}
+        ) if naturalize_prob > 0 else [],
         "generated_dice_weight": float(generated_dice_weight),
         "structure_oversample_target": int(structure_oversample_target),
         "structure_oversample_max_weight": float(structure_oversample_max_weight),
         "structure_oversample_stats": oversample_stats,
+        "tag_weights": normalized_tag_weights,
+        "tag_oversample_stats": tag_oversample_stats,
+        "init_from": str(init_from) if init_from is not None else None,
         "classes": list(VOXEL_CLASSES),
         "margin": margin,
         "core_shape": list(train_dataset.core_shape),
@@ -632,6 +728,11 @@ def train_voxel(
         # Redirected to a file, the output is block buffered; without this a run looks dead until it ends.
         print(f"{msg} - {seconds:.0f}s", flush=True)
 
+    if history:
+        last_path = output_dir / "voxel_unet_last.pt"
+        tmp_last = output_dir / "voxel_unet_last.pt.tmp"
+        torch.save({key: value.detach().cpu() for key, value in model.state_dict().items()}, tmp_last)
+        tmp_last.replace(last_path)
     if best_state is not None:
         model.load_state_dict(best_state)
     if not model_path.exists():
@@ -799,9 +900,13 @@ def evaluate_voxel_tiles(
     min_player_voxels = int(min_player_voxels)
     if min_player_voxels < 1:
         raise ValueError("min_player_voxels must be at least 1")
-    dataset = VoxelTileDataset(data_dir)
-    if config.get("vocab") is not None and list(config["vocab"]) != dataset.vocab:
+    dataset = VoxelTileDataset(data_dir, kind_aliases=config.get("kind_aliases"))
+    # A vocabulary grows by appending, so a dataset cut with a shorter or a longer list than the
+    # model's means the same kind by every index both know; the model reads the rest as "other".
+    if config.get("vocab") is not None and not compatible_vocabularies(config["vocab"], dataset.vocab):
         raise ValueError(f"{data_dir} uses another kind vocabulary than the one {model_dir} was trained on")
+    if config.get("vocab") is not None and dataset.kind_aliases:
+        dataset._kind_remap = alias_table(config["vocab"], dataset.kind_aliases)
 
     if regions is None:
         regions = config.get("val_regions") or []

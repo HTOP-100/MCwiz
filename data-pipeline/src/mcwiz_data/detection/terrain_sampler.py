@@ -11,6 +11,7 @@ import nbtlib
 import numpy as np
 
 from mcwiz_data.convert.palette import BlockPalette
+from mcwiz_data.io.anvil import overworld_region_dir, palette_entry_state
 
 
 SECTION_SIZE = 16
@@ -36,7 +37,7 @@ class TerrainSampler:
         seed: int = 42,
     ) -> list[np.ndarray]:
         world_dir = Path(world_dir)
-        region_dir = world_dir / "region"
+        region_dir = overworld_region_dir(world_dir)
 
         if not region_dir.exists():
             raise FileNotFoundError(f"No region directory at {region_dir}")
@@ -265,16 +266,7 @@ class TerrainSampler:
             if not palette_nbt:
                 continue
 
-            local_palette = []
-            for entry in palette_nbt:
-                name = str(entry.get("Name", "minecraft:air"))
-                from mcwiz_data.io.unified import BlockState
-                props = {}
-                if "Properties" in entry:
-                    for k, v in entry["Properties"].items():
-                        props[k] = str(v)
-                bs = BlockState(name=name, properties=props)
-                local_palette.append(self.palette.get_or_add(bs))
+            local_palette = [self.palette.get_or_add(palette_entry_state(entry)) for entry in palette_nbt]
 
             if len(local_palette) == 1:
                 # Single-block section (all same block)

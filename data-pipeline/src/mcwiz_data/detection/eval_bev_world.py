@@ -68,6 +68,7 @@ from mcwiz_data.detection.paired_bev import window_starts
 from mcwiz_data.detection.proposal_bev_pairs import rasterize_region_proposal_sizes
 from mcwiz_data.detection.train_bev_pairs import normalize_region_name
 from mcwiz_data.io.unified import BlockState
+from mcwiz_data.io.anvil import overworld_region_dir
 
 
 # v2: `significant_changes` treats sculk patches and lush cave pools as noise.
@@ -416,8 +417,8 @@ def evaluate_bev_world(
     for region_key in sorted(wanted):
         parts = region_key.split(".")
         region = (int(parts[1]), int(parts[2]))
-        target_region = target_world_dir / "region" / f"{region_key}.mca"
-        clean_region = clean_world_dir / "region" / f"{region_key}.mca"
+        target_region = overworld_region_dir(target_world_dir) / f"{region_key}.mca"
+        clean_region = overworld_region_dir(clean_world_dir) / f"{region_key}.mca"
         if not target_region.exists() or not clean_region.exists():
             missing.append(region_key)
             continue
