@@ -29,12 +29,13 @@ Detected blocks are stored in a SQLite index (`mcwiz.db`), grouped into 3D conne
 | **MCwiz Viewer** | [`mcwiz-viewer/`](mcwiz-viewer/README.md) | Fabric client mod for **1.20 – 26.3**. Draws player-built structures as holographic masks, segmented heuristically. |
 | **Data & Training Pipeline** | `data-pipeline/` | Python package (`mcwiz-data`) + optional Rust Anvil reader (`mcwiz-anvil`) for clean-seed diff mining, dataset generation, training, evaluation, offline world indexing, and ONNX bundle export. |
 | **Dev Tools** | `labeling-mod/`, `paper-plugin/` | Internal Fabric/Paper review tools used during dataset curation and model evaluation. |
+| **Model Weights** | [`tripleTung/MCwiz`](https://huggingface.co/tripleTung/MCwiz) | PyTorch checkpoints (`bev_pairs_v7_ruins_hnw4`, `voxel_v6`) and exported ONNX bundle on Hugging Face. |
 
 ## Quick Start
 
 ### 1. Server (Paper 1.18.2 – 26.x)
 
-1. Download `mcwiz-plugin-0.1.0.jar` from **Releases** and place it in your server's `plugins/` folder.
+1. Download `mcwiz-plugin-0.1.0.jar` from [Releases](https://github.com/HTOP-100/MCwiz/releases) and place it in your server's `plugins/` folder.
 2. Start the server. On first boot, Paper downloads `onnxruntime` into `libraries/` and MCwiz unpacks the bundled models (`bev_pairs_v7_ruins_hnw4@0.2 + voxel_v6`) into `plugins/MCwiz/bundle/`.
 3. Run `/mcwiz scan here 128` (or `/mcwiz scan world`) and query found structures with `/mcwiz near` or `/mcwiz lookup`.
 
@@ -42,7 +43,7 @@ See [`mcwiz-plugin/README.md`](mcwiz-plugin/README.md) for all commands, permiss
 
 ### 2. Client Overlay (Optional — Fabric + Fabric API)
 
-Install [Fabric API](https://modrinth.com/mod/fabric-api) and the single `mcwiz-viewer-0.1.0+<version>.jar` matching your Minecraft version from **Releases**. You need the `mcwiz.overlay` permission on the server (granted to ops by default).
+Install [Fabric API](https://modrinth.com/mod/fabric-api) and the single `mcwiz-viewer-0.1.0+<version>.jar` matching your Minecraft version from [Releases](https://github.com/HTOP-100/MCwiz/releases). You need the `mcwiz.overlay` permission on the server (granted to ops by default).
 
 | Viewer JAR | Minecraft versions | Java | Notes |
 |---|---|---|---|
