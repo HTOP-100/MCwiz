@@ -19,14 +19,14 @@
 
 MCwiz scans Minecraft Overworld chunks and separates **player-built blocks** from **natural terrain** and **vanilla generated structures** (villages, trial chambers, ancient cities, strongholds, shipwrecks, ruined portals, monuments, etc.) — without needing the world seed or a clean reference world at runtime.
 
-Detected blocks are stored in a single SQLite index (`mcwiz.db`), grouped into 3D connected builds, queried with CoreProtect-style commands in-game, and optionally streamed as colour-coded 3D overlays to players running **MCwiz Viewer**.
+Detected blocks are stored in a SQLite index (`mcwiz.db`), grouped into 3D connected builds, queried with CoreProtect-style commands in-game, and optionally streamed as colour-coded 3D overlays to players running **MCwiz Viewer**.
 
 ## Components
 
 | Component | Path | Purpose |
 |---|---|---|
 | **MCwiz Plugin** | [`mcwiz-plugin/`](mcwiz-plugin/README.md) | Paper server plugin (one jar for **1.18.2 – 26.x**, Java 17+). Runs ONNX inference on CPU, maintains the SQLite build index, answers `/mcwiz` queries, integrates optionally with CoreProtect, and streams masks over `mcwiz:overlay`. |
-| **MCwiz Viewer** | [`mcwiz-viewer/`](mcwiz-viewer/README.md) | Fabric client mod for **1.20 – 26.3**. Draws player-built voxel masks in-world, one colour per object, with chunk-aware auto radius, palette cycling, and zero server-side mod dependencies beyond the Paper plugin. |
+| **MCwiz Viewer** | [`mcwiz-viewer/`](mcwiz-viewer/README.md) | Fabric client mod for **1.20 – 26.3**. Draws player-built structures as holographic masks, segmented heuristically. |
 | **Data & Training Pipeline** | `data-pipeline/` | Python package (`mcwiz-data`) + optional Rust Anvil reader (`mcwiz-anvil`) for clean-seed diff mining, dataset generation, training, evaluation, offline world indexing, and ONNX bundle export. |
 | **Dev Tools** | `labeling-mod/`, `paper-plugin/` | Internal Fabric/Paper review tools used during dataset curation and model evaluation. |
 
@@ -65,7 +65,7 @@ Install [Fabric API](https://modrinth.com/mod/fabric-api) and the single `mcwiz-
 
 ## How the Detector Works
 
-MCwiz uses a **two-stage coarse-to-fine** architecture so large worlds can be scanned quickly on CPU without losing single-block accuracy:
+MCwiz uses a **two-stage** pipeline (a fast 2D overview pass followed by a detailed 3D pass) so large worlds can be scanned quickly on CPU without losing voxel-level accuracy:
 
 1. **Stage 1 — 2D BEV U-Net (`bev_pairs_v7_ruins_hnw4`)**: Extracts 91 bird's-eye-view channels (surface/subsurface material & shape summaries, height gradients, vertical profiles) across six overlapping 64×64×64 height windows and proposes candidate columns likely to contain player edits.
 2. **Stage 2 — 3D Voxel U-Net (`voxel_v6`)**: Runs only on tiles proposed by Stage 1 (plus tiles seeded by rare player-only blocks or neighbour spillover). It reads a `64×64×64` core with an 8-block context margin (`80³` block-kind tensor) and classifies every non-air voxel into three classes: `natural`, `generated`, or `player`.
