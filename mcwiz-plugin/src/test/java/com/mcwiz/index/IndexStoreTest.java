@@ -178,8 +178,17 @@ class IndexStoreTest {
     void sorting() throws Exception {
         assertEquals(List.of(2L, 3L, 1L), ids("sort:new", at(null, null)));
         assertEquals(List.of(1L, 3L, 2L), ids("sort:old", at(null, null)));
+        assertEquals(List.of(1L, 3L, 2L), ids("sort:new:asc", at(null, null)));
+        assertEquals(List.of(2L, 3L, 1L), ids("sort:old:desc", at(null, null)));
         assertEquals(List.of(1L, 2L, 3L), ids("sort:id", at(10.0, 10.0)));
+        assertEquals(List.of(3L, 2L, 1L), ids("sort:id:desc", at(10.0, 10.0)));
         assertEquals(List.of(1L, 2L, 3L), ids("sort:size", at(900.0, 900.0)));
+        assertEquals(List.of(1L, 2L, 3L), ids("sort:size:desc", at(900.0, 900.0)));
+        assertEquals(List.of(3L, 2L, 1L), ids("sort:size:asc", at(900.0, 900.0)));
+        assertEquals(List.of(3L, 2L, 1L), ids("sort:small", at(900.0, 900.0)));
+        assertEquals(List.of(3L, 2L, 1L), ids("sort:dist", at(900.0, 900.0)));
+        assertEquals(List.of(1L, 2L, 3L), ids("sort:dist:desc", at(900.0, 900.0)));
+        assertEquals(List.of(1L, 2L, 3L), ids("sort:far", at(900.0, 900.0)));
     }
 
     @Test

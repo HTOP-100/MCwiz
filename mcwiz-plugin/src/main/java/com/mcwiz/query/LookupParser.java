@@ -109,7 +109,7 @@ public final class LookupParser {
                     }
                     break;
                 case "sort":
-                    query.sort = sort(value);
+                    sort(query, value);
                     break;
                 case "page":
                 case "p":
@@ -140,6 +140,7 @@ public final class LookupParser {
                 break;
             case "global":
                 query.global = true;
+                query.radius = null;
                 break;
             default:
                 throw new ParseException("Unknown flag '#" + flag + "'. Flags are #count, #all and #global");
@@ -150,9 +151,12 @@ public final class LookupParser {
         String lower = value.toLowerCase(Locale.ROOT);
         if (lower.equals("#global") || lower.equals("global")) {
             query.global = true;
+            query.radius = null;
         } else if (lower.equals("#world") || lower.equals("world")) {
+            query.global = false;
             query.radius = null;
         } else {
+            query.global = false;
             query.radius = positive(value, "r");
         }
     }
@@ -212,28 +216,63 @@ public final class LookupParser {
         }
     }
 
-    private static LookupQuery.Sort sort(String value) throws ParseException {
-        switch (value.toLowerCase(Locale.ROOT)) {
+    private static void sort(LookupQuery query, String value) throws ParseException {
+        String lower = value.toLowerCase(Locale.ROOT);
+        String field = lower;
+        Boolean explicitAsc = null;
+        int colon = lower.indexOf(':');
+        if (colon >= 0) {
+            field = lower.substring(0, colon);
+            String dir = lower.substring(colon + 1);
+            if (dir.equals("asc")) {
+                explicitAsc = Boolean.TRUE;
+            } else if (dir.equals("desc")) {
+                explicitAsc = Boolean.FALSE;
+            } else {
+                throw new ParseException("sort: direction must be :asc or :desc, not ':" + dir + "'");
+            }
+        }
+        LookupQuery.Sort sort;
+        Boolean aliasAsc = null;
+        switch (field) {
             case "size":
             case "big":
             case "largest":
-                return LookupQuery.Sort.SIZE;
+                sort = LookupQuery.Sort.SIZE;
+                break;
+            case "small":
+            case "smallest":
+                sort = LookupQuery.Sort.SIZE;
+                aliasAsc = Boolean.TRUE;
+                break;
             case "dist":
             case "distance":
             case "near":
-                return LookupQuery.Sort.DISTANCE;
+                sort = LookupQuery.Sort.DISTANCE;
+                break;
+            case "far":
+            case "farthest":
+                sort = LookupQuery.Sort.DISTANCE;
+                aliasAsc = Boolean.FALSE;
+                break;
             case "new":
             case "newest":
             case "recent":
-                return LookupQuery.Sort.NEWEST;
+                sort = LookupQuery.Sort.NEWEST;
+                break;
             case "old":
             case "oldest":
-                return LookupQuery.Sort.OLDEST;
+                sort = LookupQuery.Sort.OLDEST;
+                break;
             case "id":
-                return LookupQuery.Sort.ID;
+                sort = LookupQuery.Sort.ID;
+                break;
             default:
-                throw new ParseException("sort: takes size, dist, new, old or id, not '" + value + "'");
+                throw new ParseException("sort: takes size, dist, new, old or id (optionally :asc or :desc), not '" + value + "'");
         }
+        query.sort = sort;
+        Boolean chosen = explicitAsc != null ? explicitAsc : aliasAsc;
+        query.sortAscending = (chosen != null && chosen != LookupQuery.defaultAscending(sort)) ? chosen : null;
     }
 
     private static int positive(String value, String what) throws ParseException {

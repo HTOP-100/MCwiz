@@ -34,7 +34,7 @@ Alias: `/mcw`
 - `min:<n>`, `max:<n>` (or `size:100..5000`), `y:<a>..<b>` (`y:>100`, `y:<0`)
 - `b:<block,...>` / `e:<block,...>` (supports `#redstone`, `#storage`, wildcards like `*brick*`)
 - `t:<time>` (`12h`, `7d`, `2w3d`), `u:<player,...>` (requires CoreProtect)
-- `sort:size|dist|new|old|id`, `#count`, `#all`
+- `sort:size|dist|new|old|id` (append `:asc` or `:desc`; `size` defaults to largest first), `#count`, `#all`
 
 ## Permissions
 

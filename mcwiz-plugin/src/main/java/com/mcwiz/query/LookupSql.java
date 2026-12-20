@@ -115,6 +115,7 @@ public final class LookupSql {
 
         LookupQuery.Sort sort = query.sort != null ? query.sort
                 : (placed && !query.global ? LookupQuery.Sort.DISTANCE : LookupQuery.Sort.SIZE);
+        boolean asc = query.effectiveSortAscending(sort);
         String orderBy;
         List<Object> orderParams = new ArrayList<>();
         switch (sort) {
@@ -122,20 +123,18 @@ public final class LookupSql {
                 if (!placed || query.global) {
                     throw new IllegalArgumentException("sort:dist needs a player to measure from");
                 }
-                orderBy = "(" + squaredDistance() + "), o.voxels DESC, o.id";
+                orderBy = "(" + squaredDistance() + ")" + (asc ? "" : " DESC") + ", o.voxels DESC, o.id";
                 addDistanceParams(orderParams, scope);
                 break;
             case NEWEST:
-                orderBy = "o.updated_at DESC, o.voxels DESC, o.id";
-                break;
             case OLDEST:
-                orderBy = "o.updated_at, o.voxels DESC, o.id";
+                orderBy = "o.updated_at" + (asc ? " ASC" : " DESC") + ", o.voxels DESC, o.id";
                 break;
             case ID:
-                orderBy = "o.id";
+                orderBy = asc ? "o.id ASC" : "o.id DESC";
                 break;
             default:
-                orderBy = "o.voxels DESC, o.id";
+                orderBy = "o.voxels" + (asc ? " ASC" : " DESC") + ", o.id";
                 break;
         }
         LookupSql sql = new LookupSql(conditions.isEmpty() ? "1" : String.join(" AND ", conditions), orderBy, sort);

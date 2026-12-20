@@ -97,6 +97,52 @@ class LookupParserTest {
     }
 
     @Test
+    void sortDirectionsAndAliases() throws Exception {
+        LookupQuery sizeDefault = parse("sort:size");
+        assertEquals(LookupQuery.Sort.SIZE, sizeDefault.sort);
+        assertNull(sizeDefault.sortAscending);
+        assertEquals("sort:size", sizeDefault.describe());
+
+        LookupQuery sizeDesc = parse("sort:size:desc");
+        assertEquals(LookupQuery.Sort.SIZE, sizeDesc.sort);
+        assertNull(sizeDesc.sortAscending);
+        assertEquals("sort:size", sizeDesc.describe());
+
+        LookupQuery sizeAsc = parse("sort:size:asc");
+        assertEquals(LookupQuery.Sort.SIZE, sizeAsc.sort);
+        assertEquals(Boolean.TRUE, sizeAsc.sortAscending);
+        assertEquals("sort:size:asc", sizeAsc.describe());
+        assertEquals("sort:size:asc", parse(sizeAsc.describe()).describe());
+
+        LookupQuery small = parse("sort:small");
+        assertEquals(LookupQuery.Sort.SIZE, small.sort);
+        assertEquals(Boolean.TRUE, small.sortAscending);
+        assertEquals("sort:size:asc", small.describe());
+
+        LookupQuery distDesc = parse("sort:dist:desc");
+        assertEquals(LookupQuery.Sort.DISTANCE, distDesc.sort);
+        assertEquals(Boolean.FALSE, distDesc.sortAscending);
+        assertEquals("sort:distance:desc", distDesc.describe());
+        assertEquals("sort:distance:desc", parse(distDesc.describe()).describe());
+
+        LookupQuery far = parse("sort:far");
+        assertEquals(LookupQuery.Sort.DISTANCE, far.sort);
+        assertEquals(Boolean.FALSE, far.sortAscending);
+
+        LookupQuery idDesc = parse("sort:id:desc");
+        assertEquals(LookupQuery.Sort.ID, idDesc.sort);
+        assertEquals(Boolean.FALSE, idDesc.sortAscending);
+        assertEquals("sort:id:desc", idDesc.describe());
+
+        assertThrows(LookupParser.ParseException.class, () -> parse("sort:size:sideways"));
+
+        // Switching from a radius to r:#global clears radius so SQL does not reject it.
+        LookupQuery globalAfterRadius = parse("r:64 r:#global");
+        assertTrue(globalAfterRadius.global);
+        assertNull(globalAfterRadius.radius);
+    }
+
+    @Test
     void timeSpans() {
         assertEquals(3600, TimeSpan.parseSeconds("1h"));
         assertEquals(90 * 60, TimeSpan.parseSeconds("1.5h"));

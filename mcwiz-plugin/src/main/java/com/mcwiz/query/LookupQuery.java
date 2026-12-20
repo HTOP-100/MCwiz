@@ -41,8 +41,20 @@ public final class LookupQuery {
     public final List<String> users = new ArrayList<>();
     /** Null means: nearest first for a player, largest first for the console. */
     public Sort sort;
+    /** Explicit sort direction override; null uses the natural default for {@link #sort}. */
+    public Boolean sortAscending;
     public boolean countOnly;
     public int page = 1;
+
+    /** Natural direction when no explicit {@code :asc} or {@code :desc} suffix was given. */
+    public static boolean defaultAscending(Sort sort) {
+        return sort == Sort.DISTANCE || sort == Sort.OLDEST || sort == Sort.ID;
+    }
+
+    /** Effective direction for {@code effectiveSort}, applying any explicit override. */
+    public boolean effectiveSortAscending(Sort effectiveSort) {
+        return sortAscending != null ? sortAscending : defaultAscending(effectiveSort);
+    }
 
     /** The query as a line of parameters, to show above the results. */
     public String describe() {
@@ -77,7 +89,10 @@ public final class LookupQuery {
             parts.add("u:" + String.join(",", users));
         }
         if (sort != null) {
-            parts.add("sort:" + sort.name().toLowerCase());
+            String dir = sortAscending != null && sortAscending != defaultAscending(sort)
+                    ? (sortAscending ? ":asc" : ":desc")
+                    : "";
+            parts.add("sort:" + sort.name().toLowerCase() + dir);
         }
         return String.join(" ", parts);
     }

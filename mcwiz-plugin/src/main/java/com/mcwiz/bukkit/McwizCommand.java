@@ -131,7 +131,7 @@ final class McwizCommand implements CommandExecutor, TabCompleter {
                     {"e:<block,...>", "holds none of these blocks"},
                     {"t:<time>", "changed within this time: 12h, 7d, 2w3d"},
                     {"u:<player,...>", "built by one of these players (needs a block log)"},
-                    {"sort:<how>", "size, dist, new, old, id"},
+                    {"sort:<how>", "size (largest first), dist, new, old, id; add :asc or :desc"},
                     {"#count #all", "only count; include builds under the default size"},
             };
             for (String[] line : lines) {
@@ -158,18 +158,48 @@ final class McwizCommand implements CommandExecutor, TabCompleter {
     }
 
     private void near(CommandSender sender, String[] args) {
+        int defaultRadius = plugin.getConfig().getInt("lookup.near-radius", 64);
+        lookup(sender, nearArgs(args, defaultRadius));
+    }
+
+    /**
+     * Expands {@code /mcwiz near [radius] [params...]} into {@code lookup} parameters, applying
+     * {@code r:<radius>} and {@code sort:dist} only as defaults so explicit user parameters win.
+     */
+    static String[] nearArgs(String[] args, int defaultRadius) {
         List<String> params = new ArrayList<>();
-        int radius = plugin.getConfig().getInt("lookup.near-radius", 64);
+        int radius = defaultRadius;
+        boolean bareRadiusTaken = false;
+        boolean hasRadius = false;
+        boolean hasGlobal = false;
+        boolean hasSort = false;
         for (String arg : args) {
-            if (arg.matches("\\d+") && params.isEmpty()) {
+            if (arg.matches("\\d+") && params.isEmpty() && !bareRadiusTaken) {
                 radius = Integer.parseInt(arg);
+                bareRadiusTaken = true;
             } else {
+                String lower = arg.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("r:") || lower.startsWith("radius:")) {
+                    hasRadius = true;
+                    String val = lower.substring(lower.indexOf(':') + 1);
+                    if (val.equals("#global") || val.equals("global")) {
+                        hasGlobal = true;
+                    }
+                } else if (lower.equals("#global")) {
+                    hasGlobal = true;
+                } else if (lower.startsWith("sort:")) {
+                    hasSort = true;
+                }
                 params.add(arg);
             }
         }
-        params.add(0, "r:" + radius);
-        params.add("sort:dist");
-        lookup(sender, params.toArray(new String[0]));
+        if (!hasSort && !hasGlobal) {
+            params.add(0, "sort:dist");
+        }
+        if (!hasRadius && !hasGlobal) {
+            params.add(0, "r:" + radius);
+        }
+        return params.toArray(new String[0]);
     }
 
     private void lookup(CommandSender sender, String[] args) {
@@ -618,7 +648,7 @@ final class McwizCommand implements CommandExecutor, TabCompleter {
             String value = typed.substring(colon + 1);
             switch (key) {
                 case "sort:":
-                    return prefixed(key, List.of("size", "dist", "new", "old", "id"), value);
+                    return prefixed(key, List.of("size", "size:desc", "size:asc", "dist", "dist:desc", "new", "old", "id", "id:desc"), value);
                 case "r:":
                     return prefixed(key, List.of("32", "64", "128", "256", "#global"), value);
                 case "t:":
